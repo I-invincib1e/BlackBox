@@ -23,6 +23,7 @@ LANGS = {
     "od-IN": "Odia",
 }
 TRANSLATE_MODES = ("code-mixed", "modern-colloquial", "classic-colloquial", "formal")
+SENIORITIES = ("Junior", "Senior", "Staff")
 MAX_AUDIO_BYTES = 3_000_000
 MAX_TEXT_CHARS = 2_000
 
@@ -35,10 +36,9 @@ def _int_field(data, key):
 
 
 def _level_field(data):
-    level = _int_field(data, "level")
-    if not 0 <= level < len(game.SCENARIOS):
-        raise ValueError(f"Unknown level: {level}")
-    return level
+    ref = data.get("level")
+    game.get_scenario(ref)
+    return ref
 
 
 def _lang_field(data, key="lang", required=True):
@@ -104,6 +104,7 @@ class Handler(BaseHTTPRequestHandler):
                     "sarvam": sarvam.has_key(),
                     "languages": [{"code": k, "name": v} for k, v in LANGS.items()],
                     "speakers": list(sarvam.SPEAKER_OPTIONS),
+                    "seniorities": list(SENIORITIES),
                 }
             )
         elif path == "/favicon.ico":
@@ -132,10 +133,12 @@ class Handler(BaseHTTPRequestHandler):
             if lang not in LANGS:
                 lang = "unknown"
             level_raw = qs.get("level", [None])[0]
-            try:
-                level = int(level_raw) if level_raw is not None else None
-            except ValueError:
+            if level_raw is None:
                 level = None
+            elif level_raw.isdigit():
+                level = int(level_raw)
+            else:
+                level = level_raw
             mode = "transcribe" if lang == "en-IN" else "codemix"
             mime = self.headers.get("Content-Type", "audio/webm")
             try:
@@ -173,10 +176,48 @@ class Handler(BaseHTTPRequestHandler):
                 speaker = _speaker_field(d)
                 s = game.public(level)
                 return self.send(s | voice(s["call"], lang, speaker=speaker) | {"sarvam": sarvam.has_key()})
+            if path == "/generate":
+                if not sarvam.has_key():
+                    return self.send({"error": "Custom incident generation requires SARVAM_API_KEY."}, status=503)
+                topic = d.get("topic", "")
+                if not isinstance(topic, str) or len(topic.strip()) < 2:
+                    raise ValueError("Topic must be at least 2 characters")
+                seniority = d.get("seniority", "Senior")
+                if seniority not in SENIORITIES:
+                    seniority = "Senior"
+                lang = _lang_field(d, required=False)
+                speaker = _speaker_field(d)
+                try:
+                    raw_scen = sarvam.generate_scenario(topic.strip()[:120], seniority=seniority)
+                    sid, scen = game.register_scenario(raw_scen)
+                except Exception as err:
+                    print("Sarvam generate error:", err)
+                    return self.send({"error": "Could not generate scenario for that topic. Try again."}, status=502)
+                s = game.public(sid)
+                return self.send(s | voice(scen["call"], lang, speaker=speaker) | {"sarvam": True})
             if path == "/evidence":
                 level = _level_field(d)
                 kind = d.get("kind")
                 return self.send({"text": game.evidence(level, kind)})
+            if path == "/exec":
+                level = _level_field(d)
+                cmd = d.get("command", "")
+                if not isinstance(cmd, str) or not cmd.strip():
+                    raise ValueError("Command cannot be empty")
+                cmd = cmd.strip()[:300]
+                history = d.get("history", [])
+                if not isinstance(history, list):
+                    history = []
+                if not sarvam.has_key():
+                    return self.send({"command": cmd, "output": game.offline_exec(level, cmd), "mode": "text"})
+                try:
+                    output = sarvam.run_diagnostic(game.get_scenario(level), cmd, history=history)
+                    mode = "llm"
+                except Exception as err:
+                    print("Sarvam exec error:", err)
+                    output = game.offline_exec(level, cmd)
+                    mode = "text"
+                return self.send({"command": cmd, "output": output, "mode": mode})
             if path == "/hint":
                 level = _level_field(d)
                 used = _int_field(d, "used")
@@ -210,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
                     text = game.offline_teammate_reply(level, question)
                     return self.send({"text": text, "audio": None, "mode": "text", "lang": reply_lang})
                 try:
-                    answer_text = sarvam.reply(game.SCENARIOS[level], question, LANGS[reply_lang], history=history)
+                    answer_text = sarvam.reply(game.get_scenario(level), question, LANGS[reply_lang], history=history)
                 except Exception as err:
                     print("Sarvam reply error:", err)
                     answer_text = game.offline_teammate_reply(level, question)
@@ -236,8 +277,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send({"error": "Translation failed."}, status=502)
             if path == "/fix":
                 level = _level_field(d)
+                s = game.get_scenario(level)
                 fix = _int_field(d, "fix")
-                if not 0 <= fix < len(game.SCENARIOS[level]["fixes"]):
+                if not 0 <= fix < len(s["fixes"]):
                     raise ValueError(f"Invalid fix index: {fix}")
                 reason = d.get("reason", "")
                 if not isinstance(reason, str):
@@ -245,11 +287,45 @@ class Handler(BaseHTTPRequestHandler):
                 reason = reason[:MAX_TEXT_CHARS]
                 lang = _lang_field(d, required=False)
                 judge_fn = (
-                    (lambda s, fix_text, text: sarvam.judge(s, fix_text, text, LANGS[lang]))
+                    (lambda scen, fix_text, text: sarvam.judge(scen, fix_text, text, LANGS[lang]))
                     if sarvam.has_key()
                     else None
                 )
                 return self.send(game.check(level, fix, reason, judge=judge_fn))
+            if path == "/interview":
+                level = _level_field(d)
+                s = game.get_scenario(level)
+                fix = _int_field(d, "fix")
+                if not 0 <= fix < len(s["fixes"]):
+                    raise ValueError(f"Invalid fix index: {fix}")
+                phase = d.get("phase")
+                lang = _lang_field(d, required=False)
+                speaker = _speaker_field(d)
+                fix_text = s["fixes"][fix]
+                if phase == "probe":
+                    reason = str(d.get("reason", ""))[:MAX_TEXT_CHARS]
+                    if not sarvam.has_key():
+                        q_text = game.offline_interview_probe(level)
+                    else:
+                        try:
+                            q_text = sarvam.interview_probe(s, fix_text, reason, LANGS[lang])
+                        except Exception as err:
+                            print("Sarvam interview probe error:", err)
+                            q_text = game.offline_interview_probe(level)
+                    return self.send(voice(q_text, lang, speaker=speaker, rephrase=False))
+                if phase == "grade":
+                    defense = d.get("defense", "")
+                    if not isinstance(defense, str) or not defense.strip():
+                        raise ValueError("Defense cannot be empty")
+                    defense = defense.strip()[:MAX_TEXT_CHARS]
+                    if not sarvam.has_key():
+                        return self.send(game.offline_interview_grade(level, defense))
+                    try:
+                        return self.send(sarvam.interview_grade(s, fix_text, defense, LANGS[lang]))
+                    except Exception as err:
+                        print("Sarvam interview grade error:", err)
+                        return self.send(game.offline_interview_grade(level, defense))
+                raise ValueError(f"Unsupported interview phase: {phase!r}")
             if path == "/debrief":
                 lang = _lang_field(d, required=False)
                 speaker = _speaker_field(d)

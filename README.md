@@ -1,17 +1,17 @@
 # BlackBox
 
-Fix 5 escalating production incidents while your teammate calls you live on an incident bridge. Early levels have hints; the final incident has none.
+Interactive SRE incident simulator, custom outage lab, diagnostic shell, and mock on-call interviewer powered by **Sarvam AI** across **11 languages**.
 Built for the **Sarvam Year-End Hackathon** (*Learn a New Skill* track).
 
-## Sarvam AI Stack
+## Why BlackBox
 
-- **11 Languages (`bulbul:v4-flash` + `saaras:v4` + `sarvam-105b-conversations` + `mayura:v1` + `/text-lid`)**: English, Hindi, Bengali, Tamil, Telugu, Kannada, Malayalam, Marathi, Gujarati, Punjabi, and Odia.
-- **Auto-Mic Language Detection (`language_code="unknown"` + `POST /text-lid`)**: Speak in any Indian language or Hinglish even when the UI is in English; Saaras v4 (`codemix` + per-incident `keyterms`) transcribes accurately and Text LID auto-matches the teammate's reply & voice language.
-- **8 Expressive Caller Personas (`bulbul:v4-flash`, `pace=1.06`)**: `ishita_enhi_companion`, `shubh_enhi_companion`, `priya_hi_recovery`, `rohan_en_recovery`, `simran_en_customer`, `kavya_hi_conversational`, `rahul_hi_conversational`, and `dev_en_conversational`.
-- **Code-Mixed Telemetry Translation (`POST /translate`, `mayura:v1`)**: One-click `Translate` toggle converts incident logs, metrics, or briefings into natural code-mixed Indian languages while preserving technical identifiers.
-- **Two-Way Teammate Bridge (`POST /ask`)**: Speak or type follow-up questions about logs, metrics, or deploys; your teammate responds with voice grounded strictly in the incident telemetry.
-- **LLM Root-Cause Judge (`POST /fix`)**: `sarvam-105b-conversations` grades whether your spoken or typed explanation actually explains the mechanism rather than matching buzzwords.
-- **Post-Shift Debrief (`POST /debrief`)**: Generates and speaks a personalized SRE postmortem scorecard when all 5 incidents are resolved.
+- **Infinite Custom Incident Lab (`POST /generate`)**: Type *any* tech stack or outage (`Kubernetes CrashLoopBackOff`, `Postgres Deadlock`, `Redis Stampede`, `Kafka Lag`) + seniority (`Junior`, `Senior`, `Staff`) — `sarvam-105b-conversations` (`json_schema`) generates a full, voice-acted incident drill on demand.
+- **Interactive Diagnostic Shell (`POST /exec`)**: Don't just read static tabs — run real CLI diagnostics (`git log -n 3`, `top`, `curl -i /health`, `EXPLAIN`, `kubectl get pods`) inside the terminal and get telemetry-consistent stdout/stderr.
+- **Mock On-Call Interview Mode (`POST /interview`)**: After fixing an incident, defend your rollout strategy, canary checks, and rollback triggers to an AI Staff Lead (`bulbul:v4-flash` voice + rubric grading) for a **Hire Readiness Scorecard**.
+- **Full Sarvam Voice & Multilingual Stack**:
+  - **11 Languages (`bulbul:v4-flash`, `saaras:v4`, `mayura:v1`, `/text-lid`, `sarvam-105b-conversations`)**: English, Hindi, Bengali, Tamil, Telugu, Kannada, Malayalam, Marathi, Gujarati, Punjabi, and Odia.
+  - **Auto-Mic + `saaras:v4` `keyterms`**: Detects spoken Indian/code-mixed language via `language_code="unknown"` + `/text-lid` so your teammate replies and speaks back in the language you used, biased with per-incident technical `keyterms`.
+  - **8 Caller Personas (`bulbul:v4-flash`, `pace=1.06`)** and one-click **Mayura v1 Code-Mixed Translation (`POST /translate`)**.
 
 ## Run locally (Python 3.9+, zero third-party dependencies)
 
@@ -23,30 +23,28 @@ python server.py       # http://localhost:8000
 python -m unittest -v
 ```
 
-Without `SARVAM_API_KEY`, BlackBox runs in **Text Fallback Mode** (deterministic replies, no voice audio or mic transcription, keyword-matching fallback).
+Without `SARVAM_API_KEY`, BlackBox runs in **Text Fallback Mode** across the 5 built-in incidents, offline CLI shell, and offline interview rubric.
 
 ## Smoke-test all Sarvam API calls
-
-Once `SARVAM_API_KEY` is set in `.env` or your environment:
 
 ```bash
 python sarvam.py
 ```
 
-This tests `teammate` (`/v2/chat/completions`), `speak` (`bulbul:v4-flash`), `transcribe` (`saaras:v4`), `identify_language` (`/text-lid`), `translate` (`mayura:v1`), `reply` (two-way Q&A), and `judge` (JSON root-cause grading).
+Verifies `teammate` (`/v2/chat/completions`), `speak` (`bulbul:v4-flash`), `transcribe` (`saaras:v4` + `keyterms`), `identify_language` (`/text-lid`), `translate` (`mayura:v1`), `reply`, `run_diagnostic`, and `judge`.
 
 ## Deploy (Docker — Render or Railway)
 
-The repo includes `Dockerfile`, `.dockerignore`, `render.yaml`, and `railway.toml`. `server.py` binds to `HOST` (`0.0.0.0`) and `PORT` (default `8000`) and exposes `GET /health`.
+Includes `Dockerfile`, `.dockerignore`, `render.yaml`, and `railway.toml`. `server.py` binds to `HOST` (`0.0.0.0`) and `PORT` (default `8000`) and exposes `GET /health`.
 
-- **Render**: Create a Web Service / Blueprint from the repo, set `SARVAM_API_KEY` in Environment Variables, and deploy.
+- **Render**: Create a Web Service / Blueprint from the repo, add `SARVAM_API_KEY` in Environment Variables, and deploy.
 - **Railway**: Create a Project from the GitHub repo, add `SARVAM_API_KEY` under Variables, and deploy.
 
 ## Layout
 
-- `scenarios.json` — five escalating production incidents (`pool`, `slow`, `cache`, `retry`, `oom`)
-- `game.py` — pure game rules & offline fallbacks
-- `sarvam.py` — stdlib Sarvam AI client (chat v2, TTS `bulbul:v4-flash`, STT `saaras:v4` + `keyterms`, `/text-lid`, `mayura:v1` translate, Q&A, LLM judge, debrief, `.env` loader)
-- `server.py` — host-ready HTTP server (`/`, `/health`, `/start`, `/evidence`, `/hint`, `/ask`, `/translate`, `/fix`, `/debrief`, `/transcribe`)
-- `static/index.html` — War-Room Bridge UI with `Auto-Mic`, `Translate` toggle, live audio equalizer, transcript feed, SLA clock, score, and 28s mic recording
+- `scenarios.json` — five built-in escalating production incidents (`pool`, `slow`, `cache`, `retry`, `oom`)
+- `game.py` — scenario validation, custom scenario store, game rules & offline fallbacks
+- `sarvam.py` — stdlib Sarvam AI client (generator, shell sim, interview probe/grade, chat v2, `bulbul:v4-flash`, `saaras:v4` + `keyterms`, `/text-lid`, `mayura:v1`, `.env` loader)
+- `server.py` — host-ready HTTP server (`/`, `/health`, `/start`, `/generate`, `/evidence`, `/exec`, `/hint`, `/ask`, `/translate`, `/fix`, `/interview`, `/debrief`, `/transcribe`)
+- `static/index.html` — War-Room Bridge, Incident Lab, Shell Terminal, and Mock Interview UI
 - `test_game.py` — unit & HTTP server integration tests

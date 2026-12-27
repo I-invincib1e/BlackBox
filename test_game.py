@@ -145,6 +145,49 @@ class SarvamTest(unittest.TestCase):
         self.assertEqual(captured[1][1]["model"], "mayura:v1")
         self.assertEqual(captured[1][1]["mode"], "code-mixed")
 
+    def test_generate_diagnostic_and_interview_payloads(self):
+        calls = []
+
+        def fake_urlopen(req, timeout=30):
+            calls.append(json.loads(req.data.decode("utf-8")))
+            idx = len(calls)
+            if idx == 1:
+                return _FakeResponse({"choices": [{"message": {"content": json.dumps({
+                    "severity": "SEV-1",
+                    "service": "kafka-worker",
+                    "title": "Consumer lag spiking",
+                    "call": "Kafka lag is growing fast!",
+                    "evidence": {"logs": "WARN lag=5000", "metrics": "Lag 5000 | CPU 40%", "code": "for m in c:\n    process(m)"},
+                    "fixes": ["Commit offsets safely", "Restart", "Add CPU", "Drop topic"],
+                    "answer": 0,
+                    "hints": ["Look at commit timing."],
+                    "keywords": ["offset", "commit"],
+                    "keyterms": ["Kafka", "offset"],
+                })}}]})
+            if idx == 2:
+                return _FakeResponse({"choices": [{"message": {"content": "TOPIC PARTITION CURRENT-OFFSET LAG\nevents 0 1200 5000"}}]})
+            if idx == 3:
+                return _FakeResponse({"choices": [{"message": {"content": "How do you prevent duplicate processing on rebalance?"}}]})
+            return _FakeResponse({"choices": [{"message": {"content": json.dumps({
+                "passed": True, "diagnosis": 5, "production_safety": 4, "communication": 5, "feedback": "Solid idempotency plan."
+            })}}]})
+
+        with mock.patch.dict(os.environ, {"SARVAM_API_KEY": "test-key"}):
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                gen = sarvam.generate_scenario("Kafka lag", "Staff")
+                sid, scen = game.register_scenario(gen)
+                cli = sarvam.run_diagnostic(scen, "kafka-consumer-groups --describe")
+                probe = sarvam.interview_probe(scen, scen["fixes"][0], "slow batch blocks commit")
+                grade = sarvam.interview_grade(scen, scen["fixes"][0], "Use idempotent consumer keys and canary deploy")
+
+        self.assertTrue(sid.startswith("gen_"))
+        self.assertEqual(calls[0]["response_format"]["type"], "json_schema")
+        self.assertIn("LAG", cli)
+        self.assertIn("rebalance", probe)
+        self.assertTrue(grade["passed"])
+        self.assertEqual(grade["bonus"], 250)
+        self.assertEqual(grade["rubric"]["production_safety"], 4)
+
     def test_teammate_reply_judge_and_debrief_use_v2_chat_completions(self):
         calls = []
 
@@ -285,6 +328,21 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertTrue(json.loads(body)["solved"])
 
+            status, body = self._request("/exec", {"level": 0, "command": "git log -n 3"})
+            self.assertEqual(status, 200)
+            self.assertIn("checkout-api", json.loads(body)["output"])
+
+            status, body = self._request("/interview", {"phase": "probe", "level": 0, "fix": 1, "reason": "pool leak"})
+            self.assertEqual(status, 200)
+            self.assertIn("roll back", json.loads(body)["text"])
+
+            status, body = self._request("/interview", {"phase": "grade", "level": 0, "fix": 1, "defense": "Deploy canary and monitor latency alerts for rollback"})
+            self.assertEqual(status, 200)
+            self.assertTrue(json.loads(body)["passed"])
+
+            status, _ = self._request("/generate", {"topic": "Redis stampede"})
+            self.assertEqual(status, 503)
+
             status, body = self._request("/debrief", {"stats": {"solved": 5, "total": 5, "elapsed_s": 42, "hints": 1, "wrong": 0}})
             self.assertEqual(status, 200)
             self.assertIn("5/5", json.loads(body)["text"])
@@ -341,6 +399,44 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(body)["text"], "Logs में timeout दिख रहा है")
             m_tr.assert_called_once_with("Timeout in logs", "hi-IN", source_language_code="auto", mode="code-mixed")
+
+            fake_gen = {
+                "severity": "SEV-1",
+                "service": "kube-api",
+                "title": "CrashLoopBackOff on worker",
+                "call": "Pods keep restarting!",
+                "evidence": {"logs": "OOMKilled", "metrics": "Mem 100%", "code": "limit: 64Mi"},
+                "fixes": ["Increase memory limit", "Restart node", "Delete pod", "Ignore"],
+                "answer": 0,
+                "hints": ["Check memory limit."],
+                "keywords": ["memory", "limit"],
+                "keyterms": ["OOMKilled", "CrashLoopBackOff"],
+            }
+            with mock.patch("sarvam.generate_scenario", return_value=fake_gen):
+                with mock.patch("sarvam.teammate", return_value="Pods are crashing right now!"):
+                    with mock.patch("sarvam.speak", return_value="QUJD"):
+                        status, body = self._request("/generate", {"topic": "Kubernetes CrashLoopBackOff", "seniority": "Staff"})
+            self.assertEqual(status, 200)
+            gen_data = json.loads(body)
+            self.assertTrue(gen_data["custom"])
+            self.assertNotIn("answer", gen_data)
+            sid = gen_data["level"]
+
+            with mock.patch("sarvam.run_diagnostic", return_value="NAME READY STATUS RESTARTS\nworker 0/1 CrashLoopBackOff 9"):
+                status, body = self._request("/exec", {"level": sid, "command": "kubectl get pods"})
+            self.assertEqual(status, 200)
+            self.assertIn("CrashLoopBackOff", json.loads(body)["output"])
+
+            with mock.patch("sarvam.interview_probe", return_value="How do you set requests vs limits safely?"):
+                with mock.patch("sarvam.speak", return_value="QVVESQ=="):
+                    status, body = self._request("/interview", {"phase": "probe", "level": sid, "fix": 0, "reason": "OOM"})
+            self.assertEqual(status, 200)
+            self.assertIn("limits", json.loads(body)["text"])
+
+            with mock.patch("sarvam.interview_grade", return_value={"passed": True, "bonus": 250, "rubric": {"diagnosis": 5, "production_safety": 5, "communication": 4}, "feedback": "Great rollout plan."}):
+                status, body = self._request("/interview", {"phase": "grade", "level": sid, "fix": 0, "defense": "Set requests=limits and canary rollout"})
+            self.assertEqual(status, 200)
+            self.assertTrue(json.loads(body)["passed"])
 
             with mock.patch("sarvam.debrief", return_value="Clean 5/5 shift!") as m_deb:
                 with mock.patch("sarvam.speak", return_value="QVVESQ=="):

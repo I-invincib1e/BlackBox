@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BlackBox — Live Incident Bridge</title>
+<title>BlackBox — Live Incident Bridge &amp; SRE Lab</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
@@ -29,7 +29,7 @@
       radial-gradient(circle at 12% 0%, rgba(255, 77, 66, 0.08), transparent 38%),
       radial-gradient(circle at 88% 12%, rgba(78, 161, 255, 0.08), transparent 42%);
   }
-  .shell { max-width: 1180px; margin: 0 auto; padding: 18px 18px 44px; }
+  .shell { max-width: 1200px; margin: 0 auto; padding: 18px 18px 44px; }
 
   /* Top bar */
   .topbar {
@@ -109,15 +109,15 @@
   button.action:hover:not(:disabled) { background: #6ab1ff; border-color: #6ab1ff; }
   button.recording { border-color: var(--red); color: var(--red); background: rgba(255, 77, 66, 0.12); }
 
-  /* Pager Intro */
+  /* Pager Launch Hub */
   .pager {
-    max-width: 720px;
-    margin: 44px auto;
+    max-width: 980px;
+    margin: 26px auto;
     background: var(--panel);
     border: 1px solid var(--border);
     border-top: 4px solid var(--red);
     border-radius: 12px;
-    padding: 28px;
+    padding: 26px;
   }
   .eyebrow {
     font: 700 0.74rem/1 var(--mono);
@@ -126,22 +126,41 @@
     color: var(--red);
     margin-bottom: 10px;
   }
-  .pager h1 { margin: 0 0 10px; font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.15; }
-  .pager p { margin: 0 0 20px; color: var(--muted); font-size: 1rem; }
-  .pager-specs {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  .pager h1 { margin: 0 0 8px; font-size: clamp(1.55rem, 2.8vw, 2.15rem); line-height: 1.15; }
+  .pager > p { margin: 0 0 18px; color: var(--muted); font-size: 0.98rem; }
+  .mode-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
     gap: 10px;
-    margin-bottom: 22px;
-  }
-  .spec {
     background: var(--panel-2);
     border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 12px;
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 18px;
   }
-  .spec b { display: block; font-size: 0.85rem; margin-bottom: 2px; }
-  .spec span { font-size: 0.8rem; color: var(--muted); }
+  .mode-toggle { display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; }
+  .mode-toggle small { display: block; color: var(--muted); font-weight: 400; font-size: 0.82rem; }
+  .pager-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 16px;
+  }
+  .launch-card {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .launch-card h2 { margin: 0; font-size: 1.08rem; }
+  .launch-card p { margin: 0; color: var(--muted); font-size: 0.88rem; }
+  .gen-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .gen-row input { flex: 1; min-width: 180px; background: var(--panel); }
+  .gen-row select { background: var(--panel); }
 
   /* HUD & Progress */
   .hud {
@@ -156,10 +175,10 @@
     padding: 10px 14px;
     margin-bottom: 16px;
   }
-  .steps { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 240px; }
+  .steps { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 220px; }
   .step {
     flex: 1;
-    min-width: 68px;
+    min-width: 66px;
     font: 600 0.72rem/1.2 var(--mono);
     padding: 7px 8px;
     border-radius: 6px;
@@ -173,18 +192,19 @@
   }
   .step.current { border-color: var(--red); color: #fff; background: rgba(255, 77, 66, 0.14); }
   .step.done { border-color: rgba(34, 197, 94, 0.5); color: var(--green); background: rgba(34, 197, 94, 0.1); }
-  .stats { display: flex; flex-wrap: wrap; gap: 14px; font: 600 0.8rem/1 var(--mono); font-variant-numeric: tabular-nums; }
+  .stats { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font: 600 0.8rem/1 var(--mono); font-variant-numeric: tabular-nums; }
   .stat strong { color: var(--ink); }
   .stat span { color: var(--muted); margin-right: 4px; }
+  .mini-btn { padding: 5px 9px; font-size: 0.74rem; }
 
   /* Two-column War Room */
   .grid {
     display: grid;
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.95fr);
+    grid-template-columns: minmax(0, 1.32fr) minmax(0, 0.95fr);
     gap: 16px;
     align-items: start;
   }
-  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
   .card {
     background: var(--panel);
     border: 1px solid var(--border);
@@ -210,22 +230,23 @@
     border: 1px solid rgba(255, 77, 66, 0.45);
   }
   .svc { font: 600 0.78rem/1 var(--mono); color: var(--blue); }
-  .incident-title { margin: 0; font-size: 1.12rem; }
+  .incident-title { margin: 0; font-size: 1.1rem; }
 
-  /* Evidence Inspector */
-  .tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
-  .tabs button { font: 600 0.8rem/1 var(--mono); padding: 7px 12px; }
+  /* Evidence Inspector + Shell */
+  .tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; justify-content: space-between; align-items: center; }
+  .tabs-left { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tabs button { font: 600 0.8rem/1 var(--mono); padding: 7px 11px; }
   .tabs button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
   .terminal {
     background: #070a0f;
     border: 1px solid var(--border);
     border-radius: 8px;
     padding: 12px;
-    min-height: 152px;
-    max-height: 260px;
+    min-height: 150px;
+    max-height: 250px;
     overflow: auto;
     font: 0.82rem/1.55 var(--mono);
-    margin-bottom: 16px;
+    margin-bottom: 10px;
   }
   .term-placeholder { color: var(--muted); }
   .term-line { display: flex; gap: 12px; }
@@ -234,17 +255,40 @@
   .term-text.err { color: #ff7b72; }
   .term-text.warn { color: #f6b94d; }
   .term-text.info { color: #8ad2ff; }
+  .term-text.cmd { color: #22c55e; font-weight: 600; }
 
-  /* Fix cards */
+  .shell-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: #070a0f;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 5px 8px;
+    margin-bottom: 8px;
+    font: 0.84rem/1 var(--mono);
+  }
+  .shell-prompt { color: var(--green); font-weight: 700; user-select: none; }
+  .shell-bar input {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: none;
+    padding: 5px 4px;
+    font: 0.84rem/1.2 var(--mono);
+  }
+  .shell-bar button { padding: 6px 10px; font-size: 0.78rem; }
+
+  /* Fix cards & Interview Defense */
   .section-label {
     display: block;
     font: 700 0.72rem/1 var(--mono);
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--muted);
-    margin: 0 0 8px;
+    margin: 12px 0 8px;
   }
-  .fixes { display: grid; gap: 8px; margin-bottom: 14px; }
+  .fixes { display: grid; gap: 8px; margin-bottom: 12px; }
   .fix-opt {
     display: flex;
     align-items: center;
@@ -263,17 +307,20 @@
     border: 1px solid var(--border);
     color: var(--muted);
   }
-  .fix-opt[aria-checked="true"] {
-    border-color: var(--blue);
-    background: rgba(78, 161, 255, 0.13);
-  }
-  .fix-opt[aria-checked="true"] .key {
-    background: var(--blue);
-    color: #07101c;
-    border-color: var(--blue);
-  }
+  .fix-opt[aria-checked="true"] { border-color: var(--blue); background: rgba(78, 161, 255, 0.13); }
+  .fix-opt[aria-checked="true"] .key { background: var(--blue); color: #07101c; border-color: var(--blue); }
   textarea { width: 100%; resize: vertical; min-height: 76px; font-size: 0.92rem; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+
+  .defense-box {
+    margin-top: 12px;
+    padding: 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(245, 166, 35, 0.5);
+    background: rgba(245, 166, 35, 0.07);
+  }
+  .defense-prompt { margin: 6px 0 10px; font-size: 0.94rem; color: var(--ink); }
+
   .result {
     margin-top: 12px;
     padding: 10px 12px;
@@ -307,7 +354,7 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    max-height: 300px;
+    max-height: 310px;
     min-height: 200px;
     overflow-y: auto;
     margin-bottom: 12px;
@@ -351,7 +398,7 @@
 
   /* Final Debrief */
   .debrief {
-    max-width: 760px;
+    max-width: 780px;
     margin: 24px auto;
     background: var(--panel);
     border: 1px solid rgba(34, 197, 94, 0.45);
@@ -372,7 +419,7 @@
     padding: 12px;
   }
   .score-box span { display: block; font: 600 0.7rem/1 var(--mono); color: var(--muted); text-transform: uppercase; }
-  .score-box strong { font: 700 1.45rem/1.3 var(--mono); color: var(--ink); }
+  .score-box strong { font: 700 1.4rem/1.3 var(--mono); color: var(--ink); }
   .debrief-quote {
     background: #070a0f;
     border: 1px solid var(--border);
@@ -400,7 +447,7 @@
         <span>Lang</span>
         <select id="lang" aria-label="Language">
           <option value="en-IN">English</option>
-          <option value="hi-IN">हिन्दी (Hindi)</option>
+          <option value="hi-IN">Hindi</option>
         </select>
       </label>
       <label class="select-wrap">
@@ -420,15 +467,48 @@
   </header>
 
   <section id="pager" class="pager">
-    <div class="eyebrow">Incoming SEV-1 Escalation · 5 Outages Queued</div>
-    <h1>Production is burning. Your teammate is on the line.</h1>
-    <p>Inspect live telemetry, question your on-call teammate in 11 Indian languages or English, ship the right fix, and prove you understand the root cause.</p>
-    <div class="pager-specs">
-      <div class="spec"><b>11 Indian Languages</b><span>Bulbul v4 Flash + Saaras v4</span></div>
-      <div class="spec"><b>Auto-Detect + Mayura</b><span>Text LID &amp; code-mixed translate</span></div>
-      <div class="spec"><b>AI Root-Cause Judge</b><span>Sarvam 105B grades why it broke</span></div>
+    <div class="eyebrow">Sarvam AI Production Incident Simulator · 11 Languages</div>
+    <h1>Practice real outages, run live CLI diagnostics, and pass on-call interviews.</h1>
+    <p>Choose the curated 5-incident escalation shift or generate an infinite custom outage on any tech stack with <code>sarvam-105b</code>.</p>
+
+    <div class="mode-banner">
+      <label class="mode-toggle">
+        <input type="checkbox" id="interviewMode" style="margin:0;width:18px;height:18px">
+        <span>
+          Mock On-Call Interview Mode
+          <small>After solving, defend your rollout &amp; rollback strategy to an AI Staff Lead for a Hire Readiness Scorecard.</small>
+        </span>
+      </label>
+      <span class="pill">Bulbul v4 Flash · Saaras v4 · Mayura v1</span>
     </div>
-    <button id="start" class="primary" type="button">Answer Incoming Call</button>
+
+    <div class="pager-grid">
+      <div class="launch-card">
+        <h2>1. Standard On-Call Shift</h2>
+        <p>5 escalating outages: DB connection leak, slow unindexed query, cross-user cache leak, retry DDoS, and OOM crash.</p>
+        <button id="start" class="primary" type="button">Answer Incoming Call</button>
+      </div>
+
+      <div class="launch-card">
+        <h2>2. Custom Incident Lab (AI Generator)</h2>
+        <p>Generate a fresh, voice-acted incident for any stack, framework, or interview level on demand.</p>
+        <div class="chips" style="margin:0">
+          <button type="button" class="chip" data-topic="Kubernetes CrashLoopBackOff">Kubernetes</button>
+          <button type="button" class="chip" data-topic="Postgres Deadlock">Postgres Deadlock</button>
+          <button type="button" class="chip" data-topic="Redis Cache Stampede">Redis Stampede</button>
+          <button type="button" class="chip" data-topic="Stripe Duplicate Webhooks">Stripe Webhooks</button>
+        </div>
+        <form id="genForm" class="gen-row">
+          <input id="topicInput" type="text" placeholder="Any stack or bug (e.g. Kafka consumer lag)" maxlength="120" required>
+          <select id="seniority" aria-label="Seniority">
+            <option value="Junior">Junior</option>
+            <option value="Senior" selected>Senior</option>
+            <option value="Staff">Staff</option>
+          </select>
+          <button id="genBtn" class="action" type="submit">Generate Drill</button>
+        </form>
+      </div>
+    </div>
   </section>
 
   <section id="game" hidden>
@@ -439,6 +519,7 @@
         <div class="stat"><span>SCORE</span><strong id="score">0</strong></div>
         <div class="stat"><span>HINTS</span><strong id="hintsUsed">0</strong></div>
         <div class="stat"><span>FAILS</span><strong id="fails">0</strong></div>
+        <button type="button" id="backLabHud" class="mini-btn">Lab Home</button>
       </div>
     </div>
 
@@ -450,29 +531,56 @@
             <span id="svcBadge" class="svc">checkout-api</span>
             <h2 id="incTitle" class="incident-title"></h2>
           </div>
+          <span id="interviewBadge" class="pill text" hidden>Interview Mode</span>
         </div>
         <div class="card-body">
-          <div class="tabs" style="justify-content:space-between;align-items:center">
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <div class="tabs">
+            <div class="tabs-left">
               <button type="button" data-k="logs" aria-pressed="false">Logs</button>
               <button type="button" data-k="metrics" aria-pressed="false">Metrics</button>
               <button type="button" data-k="code" aria-pressed="false">Code</button>
+              <button type="button" id="shellTab" aria-pressed="false">Shell</button>
             </div>
             <button type="button" id="translateBtn" aria-pressed="false" title="Code-mixed translation via Mayura v1">Translate → Hindi</button>
           </div>
+
           <div id="out" class="terminal" aria-live="polite">
-            <div class="term-placeholder">Select Logs, Metrics, or Code to inspect production telemetry.</div>
+            <div class="term-placeholder">Select Logs, Metrics, Code, or run a diagnostic CLI command below.</div>
           </div>
 
-          <span class="section-label">1. Choose Production Fix</span>
-          <div id="fixList" class="fixes" role="radiogroup" aria-label="Proposed fixes"></div>
+          <form id="execForm" class="shell-bar">
+            <span class="shell-prompt">$</span>
+            <input id="cmdInput" type="text" placeholder="Run diagnostic CLI (e.g. git log -n 3, top, EXPLAIN SELECT, curl -i /health)" maxlength="240">
+            <button type="submit" id="execBtn">Run</button>
+          </form>
+          <div class="chips">
+            <button type="button" class="chip" data-cmd="git log -n 3">git log -n 3</button>
+            <button type="button" class="chip" data-cmd="top -b -n 1">top</button>
+            <button type="button" class="chip" data-cmd="curl -i /health">curl /health</button>
+            <button type="button" class="chip" data-cmd="ps aux">ps aux</button>
+          </div>
 
-          <label class="section-label" for="reason">2. Explain Root Cause (Typed or Spoken)</label>
-          <textarea id="reason" placeholder="Why did it break? Explain in any supported Indian language or English..."></textarea>
+          <div id="solvePane">
+            <span class="section-label">1. Choose Production Fix</span>
+            <div id="fixList" class="fixes" role="radiogroup" aria-label="Proposed fixes"></div>
 
-          <div class="actions">
-            <button type="button" id="recReason">Speak Explanation</button>
-            <button type="button" id="apply" class="primary">Deploy Fix &amp; Verify</button>
+            <label class="section-label" for="reason">2. Explain Root Cause (Typed or Spoken)</label>
+            <textarea id="reason" placeholder="Why did it break? Explain in any supported Indian language or English..."></textarea>
+
+            <div class="actions">
+              <button type="button" id="recReason">Speak Explanation</button>
+              <button type="button" id="apply" class="primary">Deploy Fix &amp; Verify</button>
+            </div>
+          </div>
+
+          <div id="defensePane" class="defense-box" hidden>
+            <div class="eyebrow" style="color:var(--amber);margin-bottom:4px">Staff Interview Follow-Up Defense</div>
+            <div id="probeText" class="defense-prompt"></div>
+            <textarea id="defenseInput" placeholder="Explain rollout strategy, canary/monitoring signals, and rollback trigger..."></textarea>
+            <div class="actions">
+              <button type="button" id="recDefense">Speak Defense</button>
+              <button type="button" id="submitDefense" class="action">Submit Defense</button>
+            </div>
           </div>
 
           <div id="result" class="result" aria-live="polite"></div>
@@ -512,19 +620,26 @@
   </section>
 
   <section id="debrief" class="debrief" hidden>
-    <div class="eyebrow" style="color:var(--green)">Shift Complete · All 5 Incidents Mitigated</div>
-    <h2 style="margin:0 0 8px">Post-Incident Shift Debrief</h2>
+    <div id="debriefEyebrow" class="eyebrow" style="color:var(--green)">Shift Complete</div>
+    <h2 id="debriefHeading" style="margin:0 0 8px">Post-Incident Shift Debrief</h2>
     <div class="score-grid">
       <div class="score-box"><span>Grade</span><strong id="finalGrade">S</strong></div>
       <div class="score-box"><span>Total Score</span><strong id="finalScore">0</strong></div>
       <div class="score-box"><span>Shift Time</span><strong id="finalTime">00:00</strong></div>
       <div class="score-box"><span>Hints / Fails</span><strong id="finalRatio">0 / 0</strong></div>
     </div>
+    <div id="rubricGrid" class="score-grid" hidden>
+      <div class="score-box"><span>Readiness</span><strong id="readinessVerdict">Hire</strong></div>
+      <div class="score-box"><span>Diagnosis</span><strong id="rubricDiag">4/5</strong></div>
+      <div class="score-box"><span>Prod Safety</span><strong id="rubricSafe">4/5</strong></div>
+      <div class="score-box"><span>Communication</span><strong id="rubricComm">4/5</strong></div>
+    </div>
     <div id="debriefText" class="debrief-quote">Generating postmortem...</div>
     <div class="actions">
       <button type="button" id="replayDebrief" hidden>Replay Postmortem Voice</button>
       <button type="button" id="copyReport">Copy Shift Report</button>
-      <button type="button" id="restart" class="primary">Start New Shift</button>
+      <button type="button" id="backLabEnd">Incident Lab</button>
+      <button type="button" id="restart" class="primary">New 5-Incident Shift</button>
     </div>
   </section>
 
@@ -536,8 +651,9 @@ const $ = id => document.getElementById(id);
 const MAX_RECORD_SECONDS = 28;
 const SCENARIO_IDS = ["pool", "slow", "cache", "retry", "oom"];
 
-let level = 0, total = 5, hints = 0, hintsLeft = 0, totalHints = 0, wrong = 0, incidentWrong = 0, score = 0;
-let selectedFix = 0, seen = new Set(), history = [];
+let level = 0, isCustomRun = false, customTopic = "", total = 5;
+let hints = 0, hintsLeft = 0, totalHints = 0, wrong = 0, incidentWrong = 0, score = 0;
+let selectedFix = 0, seen = new Set(), history = [], shellLog = [], rubrics = [];
 let currentKind = "", currentText = "", translatedText = "", showingTranslation = false, currentCallText = "";
 let busy = false, shiftStart = 0, clockTimer = null;
 let activeAudio = null, lastAudio = null, debriefAudio = null;
@@ -650,11 +766,10 @@ function addMessage(role, label, text, audioB64 = null, kind = "") {
   if (audioB64) playAudio(audioB64);
 }
 
-function renderEvidence(text, kind) {
+function renderLines(text, kind) {
   const box = $("out");
   box.replaceChildren();
-  const lines = String(text || "").split("\n");
-  lines.forEach((line, idx) => {
+  String(text || "").split("\n").forEach((line, idx) => {
     const row = document.createElement("div");
     row.className = "term-line";
     const num = document.createElement("span");
@@ -662,15 +777,26 @@ function renderEvidence(text, kind) {
     num.textContent = String(idx + 1).padStart(2, "0");
     const span = document.createElement("span");
     span.className = "term-text";
-    if (kind === "logs") {
-      if (line.includes("ERROR")) span.classList.add("err");
+    if (line.startsWith("$ ")) span.classList.add("cmd");
+    else if (kind === "logs" || kind === "shell") {
+      if (line.includes("ERROR") || line.includes("503")) span.classList.add("err");
       else if (line.includes("WARN")) span.classList.add("warn");
-      else if (line.includes("INFO")) span.classList.add("info");
+      else if (line.includes("INFO") || line.includes("200")) span.classList.add("info");
     }
     span.textContent = line;
     row.append(num, span);
     box.appendChild(row);
   });
+  box.scrollTop = box.scrollHeight;
+}
+
+function shellText() {
+  return shellLog.map(item => `$ ${item.command}\n${item.output}`).join("\n\n");
+}
+
+function clearTabSelection() {
+  document.querySelectorAll("[data-k]").forEach(b => b.setAttribute("aria-pressed", "false"));
+  $("shellTab").setAttribute("aria-pressed", "false");
 }
 
 function renderFixes(fixes) {
@@ -698,11 +824,19 @@ function renderFixes(fixes) {
   );
 }
 
-function updateHud(completed = level) {
+function updateHud(completed = isCustomRun ? 0 : level) {
   $("score").textContent = String(score);
   $("hintsUsed").textContent = String(totalHints);
   $("fails").textContent = String(wrong);
   $("bridgeLabel").textContent = `${speakerName()} · ${$("lang").value}`;
+  $("interviewBadge").hidden = !$("interviewMode").checked;
+  if (isCustomRun) {
+    const el = document.createElement("div");
+    el.className = "step " + (completed >= 1 ? "done" : "current");
+    el.textContent = `CUSTOM · ${customTopic || "AI DRILL"}`;
+    $("steps").replaceChildren(el);
+    return;
+  }
   $("steps").replaceChildren(
     ...Array.from({ length: total }, (_, i) => {
       const el = document.createElement("div");
@@ -731,9 +865,53 @@ function updateHintControls() {
 function setBusy(state) {
   busy = state;
   $("start").disabled = state;
+  $("genBtn").disabled = state;
   $("apply").disabled = state;
+  $("submitDefense").disabled = state;
+  $("execBtn").disabled = state;
   $("askBtn").disabled = state;
   $("hint").disabled = state || hintsLeft <= 0;
+}
+
+function enterIncidentUI(s) {
+  total = s.total;
+  level = s.level;
+  hints = 0;
+  incidentWrong = 0;
+  hintsLeft = s.hints_left;
+  seen.clear();
+  history = [];
+  shellLog = [];
+  currentKind = "";
+  currentText = "";
+  translatedText = "";
+  showingTranslation = false;
+  lastAudio = null;
+  $("replay").hidden = true;
+  $("pager").hidden = true;
+  $("debrief").hidden = true;
+  $("game").hidden = false;
+  $("solvePane").hidden = false;
+  $("defensePane").hidden = true;
+  $("sevBadge").textContent = s.severity || "SEV-1";
+  $("svcBadge").textContent = s.service || "prod-api";
+  $("incTitle").textContent = s.title;
+  $("reason").value = "";
+  $("defenseInput").value = "";
+  $("cmdInput").value = "";
+  $("feed").replaceChildren();
+  clearTabSelection();
+  const ph = document.createElement("div");
+  ph.className = "term-placeholder";
+  ph.textContent = "Select Logs, Metrics, Code, or run a diagnostic CLI command below.";
+  $("out").replaceChildren(ph);
+  currentCallText = s.text || "";
+  renderFixes(s.fixes);
+  updateHud(isCustomRun ? 0 : level);
+  updateHintControls();
+  updateTranslateBtn();
+  addMessage("teammate", `${speakerName()} · Incoming Call`, s.text, s.audio);
+  history.push({ role: "assistant", content: s.text });
 }
 
 async function checkHealth() {
@@ -748,11 +926,7 @@ async function checkHealth() {
     if (Array.isArray(data.speakers)) {
       const current = $("speaker").value;
       $("speaker").replaceChildren(
-        ...data.speakers.map(s => {
-          const id = typeof s === "string" ? s : s.id;
-          const label = typeof s === "string" ? s : s.label;
-          return new Option(label, id);
-        })
+        ...data.speakers.map(s => new Option(typeof s === "string" ? s : s.label, typeof s === "string" ? s : s.id))
       );
       if (data.speakers.some(s => (typeof s === "string" ? s : s.id) === current)) $("speaker").value = current;
     }
@@ -771,44 +945,13 @@ async function checkHealth() {
   }
 }
 
-async function loadIncident() {
+async function loadBuiltIn(idx) {
   setBusy(true);
   $("start").textContent = "Connecting Bridge...";
   setGlobalErr("");
   try {
-    const s = await post("/start", { level, lang: $("lang").value, speaker: $("speaker").value });
-    total = s.total;
-    hints = 0;
-    incidentWrong = 0;
-    hintsLeft = s.hints_left;
-    seen.clear();
-    history = [];
-    currentKind = "";
-    currentText = "";
-    translatedText = "";
-    showingTranslation = false;
-    lastAudio = null;
-    $("replay").hidden = true;
-    $("pager").hidden = true;
-    $("debrief").hidden = true;
-    $("game").hidden = false;
-    $("sevBadge").textContent = s.severity || "SEV-1";
-    $("svcBadge").textContent = s.service || "prod-api";
-    $("incTitle").textContent = s.title;
-    $("reason").value = "";
-    $("feed").replaceChildren();
-    document.querySelectorAll("[data-k]").forEach(b => b.setAttribute("aria-pressed", "false"));
-    const ph = document.createElement("div");
-    ph.className = "term-placeholder";
-    ph.textContent = "Select Logs, Metrics, or Code to inspect production telemetry.";
-    $("out").replaceChildren(ph);
-    currentCallText = s.text || "";
-    renderFixes(s.fixes);
-    updateHud();
-    updateHintControls();
-    updateTranslateBtn();
-    addMessage("teammate", `${speakerName()} · Incoming Call`, s.text, s.audio);
-    history.push({ role: "assistant", content: s.text });
+    const s = await post("/start", { level: idx, lang: $("lang").value, speaker: $("speaker").value });
+    enterIncidentUI(s);
   } catch (err) {
     setGlobalErr(err.message || "Failed to connect to incident bridge.");
   } finally {
@@ -818,48 +961,132 @@ async function loadIncident() {
   }
 }
 
+async function launchCustom(topic) {
+  const clean = topic.trim();
+  if (clean.length < 2 || busy) return;
+  setBusy(true);
+  $("genBtn").textContent = "Generating...";
+  setGlobalErr("");
+  isCustomRun = true;
+  customTopic = clean;
+  wrong = 0; totalHints = 0; score = 0; rubrics = [];
+  setResult("");
+  startClock();
+  try {
+    const s = await post("/generate", {
+      topic: clean,
+      seniority: $("seniority").value,
+      lang: $("lang").value,
+      speaker: $("speaker").value,
+    });
+    enterIncidentUI(s);
+  } catch (err) {
+    stopClock();
+    setGlobalErr(err.message || "Could not generate custom scenario.");
+  } finally {
+    $("genBtn").textContent = "Generate Drill";
+    setBusy(false);
+    updateHintControls();
+  }
+}
+
+function goHome() {
+  stopClock();
+  if (activeAudio) { activeAudio.pause(); activeAudio = null; }
+  $("wave").classList.remove("speaking");
+  $("game").hidden = true;
+  $("debrief").hidden = true;
+  $("pager").hidden = false;
+  setResult("");
+  setGlobalErr("");
+}
+
+function computeAvgRubric() {
+  if (!rubrics.length) return null;
+  const avg = key => (rubrics.reduce((sum, r) => sum + (r[key] || 3), 0) / rubrics.length).toFixed(1);
+  const d = avg("diagnosis"), s = avg("production_safety"), c = avg("communication");
+  const mean = (Number(d) + Number(s) + Number(c)) / 3;
+  const verdict = mean >= 4.2 ? "Strong Hire" : mean >= 3.2 ? "Hire" : "Needs Practice";
+  return { diagnosis: d, production_safety: s, communication: c, verdict };
+}
+
 async function showDebrief() {
   stopClock();
-  updateHud(total);
+  updateHud(isCustomRun ? 1 : total);
   const elapsed = elapsedSec();
+  const solvedCount = isCustomRun ? 1 : total;
   const grade = wrong === 0 && totalHints <= 2 ? "S" : wrong <= 2 ? "A" : "B";
+  const avgRubric = computeAvgRubric();
+
   $("game").hidden = true;
   $("debrief").hidden = false;
+  $("debriefEyebrow").textContent = isCustomRun
+    ? `Custom Drill Complete · ${customTopic}`
+    : "Shift Complete · All 5 Incidents Mitigated";
+  $("debriefHeading").textContent = avgRubric ? "Mock Interview Readiness Scorecard" : "Post-Incident Shift Debrief";
   $("finalGrade").textContent = grade;
   $("finalScore").textContent = String(score);
   $("finalTime").textContent = fmtTime(elapsed);
   $("finalRatio").textContent = `${totalHints} / ${wrong}`;
+
+  if (avgRubric) {
+    $("rubricGrid").hidden = false;
+    $("readinessVerdict").textContent = avgRubric.verdict;
+    $("rubricDiag").textContent = `${avgRubric.diagnosis}/5`;
+    $("rubricSafe").textContent = `${avgRubric.production_safety}/5`;
+    $("rubricComm").textContent = `${avgRubric.communication}/5`;
+  } else {
+    $("rubricGrid").hidden = true;
+  }
+
   $("debriefText").textContent = "Compiling Sarvam post-shift debrief...";
   $("replayDebrief").hidden = true;
   try {
     const r = await post("/debrief", {
       lang: $("lang").value,
       speaker: $("speaker").value,
-      stats: { solved: total, total, elapsed_s: elapsed, hints: totalHints, wrong, score },
+      stats: {
+        mode: avgRubric ? "interview" : (isCustomRun ? "custom" : "shift"),
+        solved: solvedCount,
+        total: solvedCount,
+        elapsed_s: elapsed,
+        hints: totalHints,
+        wrong,
+        score,
+        rubric: avgRubric,
+      },
     });
     $("debriefText").textContent = r.text;
     debriefAudio = r.audio || null;
     $("replayDebrief").hidden = !debriefAudio;
     if (debriefAudio) playAudio(debriefAudio);
   } catch {
-    $("debriefText").textContent = `Resolved all ${total} incidents in ${fmtTime(elapsed)} with score ${score}.`;
+    $("debriefText").textContent = `Resolved ${solvedCount}/${solvedCount} incidents in ${fmtTime(elapsed)} with score ${score}.`;
   }
 }
 
 $("start").onclick = () => {
-  level = 0; wrong = 0; totalHints = 0; score = 0;
+  isCustomRun = false; customTopic = "";
+  level = 0; wrong = 0; totalHints = 0; score = 0; rubrics = [];
   setResult("");
   startClock();
-  loadIncident();
+  loadBuiltIn(0);
 };
 
+$("genForm").onsubmit = e => { e.preventDefault(); launchCustom($("topicInput").value); };
+document.querySelectorAll("[data-topic]").forEach(btn => {
+  btn.onclick = () => { $("topicInput").value = btn.dataset.topic; launchCustom(btn.dataset.topic); };
+});
+
+$("backLabHud").onclick = goHome;
+$("backLabEnd").onclick = goHome;
 $("replay").onclick = () => playAudio(lastAudio);
 $("replayDebrief").onclick = () => playAudio(debriefAudio);
 
 document.querySelectorAll("[data-k]").forEach(btn => {
   btn.onclick = async () => {
     const kind = btn.dataset.k;
-    document.querySelectorAll("[data-k]").forEach(b => b.setAttribute("aria-pressed", "false"));
+    clearTabSelection();
     btn.setAttribute("aria-pressed", "true");
     seen.add(kind);
     try {
@@ -869,11 +1096,62 @@ document.querySelectorAll("[data-k]").forEach(btn => {
       translatedText = "";
       showingTranslation = false;
       updateTranslateBtn();
-      renderEvidence(r.text, kind);
+      renderLines(r.text, kind);
     } catch (err) {
       setResult(err.message, "err");
     }
   };
+});
+
+$("shellTab").onclick = () => {
+  clearTabSelection();
+  $("shellTab").setAttribute("aria-pressed", "true");
+  currentKind = "shell";
+  translatedText = "";
+  showingTranslation = false;
+  updateTranslateBtn();
+  const txt = shellText();
+  currentText = txt;
+  if (txt) {
+    renderLines(txt, "shell");
+  } else {
+    const ph = document.createElement("div");
+    ph.className = "term-placeholder";
+    ph.textContent = "Run a diagnostic command below (e.g. git log -n 3, top, curl -i /health).";
+    $("out").replaceChildren(ph);
+  }
+};
+
+async function runShellCommand(cmd) {
+  const clean = cmd.trim();
+  if (!clean || busy) return;
+  $("cmdInput").value = "";
+  setBusy(true);
+  $("execBtn").textContent = "...";
+  try {
+    const r = await post("/exec", { level, command: clean, history: shellLog });
+    shellLog.push({ command: r.command, output: r.output });
+    seen.add("shell");
+    clearTabSelection();
+    $("shellTab").setAttribute("aria-pressed", "true");
+    currentKind = "shell";
+    currentText = shellText();
+    translatedText = "";
+    showingTranslation = false;
+    updateTranslateBtn();
+    renderLines(currentText, "shell");
+  } catch (err) {
+    setResult(err.message || "Shell command failed.", "err");
+  } finally {
+    $("execBtn").textContent = "Run";
+    setBusy(false);
+    updateHintControls();
+  }
+}
+
+$("execForm").onsubmit = e => { e.preventDefault(); runShellCommand($("cmdInput").value); };
+document.querySelectorAll("[data-cmd]").forEach(btn => {
+  btn.onclick = () => runShellCommand(btn.dataset.cmd);
 });
 
 $("translateBtn").onclick = async () => {
@@ -881,11 +1159,11 @@ $("translateBtn").onclick = async () => {
     showingTranslation = false;
     updateTranslateBtn();
     if (currentText) {
-      renderEvidence(currentText, currentKind);
+      renderLines(currentText, currentKind);
     } else {
       const ph = document.createElement("div");
       ph.className = "term-placeholder";
-      ph.textContent = "Select Logs, Metrics, or Code to inspect production telemetry.";
+      ph.textContent = "Select Logs, Metrics, Code, or run a diagnostic CLI command below.";
       $("out").replaceChildren(ph);
     }
     return;
@@ -901,7 +1179,7 @@ $("translateBtn").onclick = async () => {
       translatedText = r.text;
     }
     showingTranslation = true;
-    renderEvidence(translatedText, currentKind || "logs");
+    renderLines(translatedText, currentKind || "logs");
   } catch (err) {
     setResult(err.message || "Translation unavailable.", "err");
   } finally {
@@ -962,9 +1240,22 @@ $("hint").onclick = async () => {
   }
 };
 
+async function advanceAfterSolve(note) {
+  if (isCustomRun) {
+    await showDebrief();
+    return;
+  }
+  if (++level < total) {
+    await loadBuiltIn(level);
+    setResult(note, "ok");
+  } else {
+    await showDebrief();
+  }
+}
+
 $("apply").onclick = async () => {
   if (busy) return;
-  if (!seen.size) return setResult("Inspect Logs, Metrics, or Code before deploying a fix.", "err");
+  if (!seen.size) return setResult("Inspect Logs, Metrics, Code, or run a Shell command before deploying.", "err");
   setBusy(true);
   $("apply").textContent = "Deploying & Judging...";
   try {
@@ -987,18 +1278,58 @@ $("apply").onclick = async () => {
     }
     const gained = Math.max(250, 1000 - hints * 150 - incidentWrong * 75);
     score += gained;
-    const note = `Incident ${level + 1} mitigated (+${gained} pts).`;
-    const extra = r.feedback ? ` ${r.feedback}` : "";
-    if (++level < total) {
-      await loadIncident();
-      setResult(note + extra, "ok");
-    } else {
-      await showDebrief();
+    updateHud();
+    const note = `Mitigated (+${gained} pts).` + (r.feedback ? ` ${r.feedback}` : "");
+
+    if ($("interviewMode").checked) {
+      setResult(note + " Preparing Staff Interview follow-up...", "ok");
+      const probe = await post("/interview", {
+        phase: "probe",
+        level,
+        fix: selectedFix,
+        reason: $("reason").value,
+        lang: $("lang").value,
+        speaker: $("speaker").value,
+      });
+      $("solvePane").hidden = true;
+      $("defensePane").hidden = false;
+      $("probeText").textContent = probe.text;
+      addMessage("teammate", `${speakerName()} · Interview Lead`, probe.text, probe.audio, "hint");
+      setResult("Answer the Interview Lead's rollout follow-up below.", "ok");
+      return;
     }
+    await advanceAfterSolve(note);
   } catch (err) {
     setResult(err.message || "Deployment check failed.", "err");
   } finally {
     $("apply").textContent = "Deploy Fix & Verify";
+    setBusy(false);
+    updateHintControls();
+  }
+};
+
+$("submitDefense").onclick = async () => {
+  const defense = $("defenseInput").value.trim();
+  if (!defense || busy) return setResult("Speak or type your rollout/safety defense first.", "err");
+  setBusy(true);
+  $("submitDefense").textContent = "Grading...";
+  try {
+    const g = await post("/interview", {
+      phase: "grade",
+      level,
+      fix: selectedFix,
+      defense,
+      lang: $("lang").value,
+    });
+    if (g.rubric) rubrics.push(g.rubric);
+    score += g.bonus || 0;
+    addMessage("you", "You · Defense", defense);
+    const note = `Interview ${g.passed ? "Passed" : "Reviewed"} (+${g.bonus || 0} pts): ${g.feedback}`;
+    await advanceAfterSolve(note);
+  } catch (err) {
+    setResult(err.message || "Could not grade defense.", "err");
+  } finally {
+    $("submitDefense").textContent = "Submit Defense";
     setBusy(false);
     updateHintControls();
   }
@@ -1010,11 +1341,12 @@ function stopRecordTimer() {
 
 function resetRecLabels() {
   $("recReason").textContent = "Speak Explanation";
-  $("recReason").classList.remove("recording");
+  $("recDefense").textContent = "Speak Defense";
   $("recAsk").textContent = "Mic";
-  $("recAsk").classList.remove("recording");
-  $("recReason").disabled = false;
-  $("recAsk").disabled = false;
+  [$("recReason"), $("recDefense"), $("recAsk")].forEach(b => {
+    b.classList.remove("recording");
+    b.disabled = false;
+  });
 }
 
 async function toggleMic(target) {
@@ -1024,9 +1356,9 @@ async function toggleMic(target) {
     return;
   }
   recordTarget = target;
-  const btn = target === "ask" ? $("recAsk") : $("recReason");
-  const other = target === "ask" ? $("recReason") : $("recAsk");
-  other.disabled = true;
+  const map = { ask: $("recAsk"), reason: $("recReason"), defense: $("recDefense") };
+  const btn = map[target];
+  Object.values(map).forEach(el => { if (el !== btn) el.disabled = true; });
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const parts = [];
@@ -1046,7 +1378,7 @@ async function toggleMic(target) {
       btn.textContent = target === "ask" ? "..." : "Transcribing...";
       try {
         const lang = encodeURIComponent($("autoMic").checked ? "unknown" : $("lang").value);
-        const res = await fetch(`/transcribe?lang=${lang}&level=${level}`, {
+        const res = await fetch(`/transcribe?lang=${lang}&level=${encodeURIComponent(level)}`, {
           method: "POST",
           headers: { "Content-Type": mime },
           body: blob,
@@ -1059,6 +1391,9 @@ async function toggleMic(target) {
           resetRecLabels();
           await askTeammate(r.text, r.detected_lang || null);
           return;
+        } else if (recordTarget === "defense") {
+          $("defenseInput").value = r.text;
+          setResult(r.detected_name ? `Detected ${r.detected_name} speech.` : "");
         } else {
           $("reason").value = r.text;
           setResult(r.detected_name ? `Detected ${r.detected_name} speech.` : "");
@@ -1072,7 +1407,7 @@ async function toggleMic(target) {
     let secs = 0;
     recorder.start();
     btn.classList.add("recording");
-    btn.textContent = target === "ask" ? `Stop 0s` : `Stop (${secs}/${MAX_RECORD_SECONDS}s)`;
+    btn.textContent = target === "ask" ? "Stop 0s" : `Stop (${secs}/${MAX_RECORD_SECONDS}s)`;
     recordTimer = setInterval(() => {
       secs++;
       btn.textContent = target === "ask" ? `Stop ${secs}s` : `Stop (${secs}/${MAX_RECORD_SECONDS}s)`;
@@ -1085,17 +1420,21 @@ async function toggleMic(target) {
 }
 
 $("recReason").onclick = () => toggleMic("reason");
+$("recDefense").onclick = () => toggleMic("defense");
 $("recAsk").onclick = () => toggleMic("ask");
 
 $("copyReport").onclick = async () => {
-  const report = [
-    "BlackBox // On-Call Shift Report",
+  const avg = computeAvgRubric();
+  const lines = [
+    "BlackBox // On-Call Assessment Report",
+    `Mode: ${avg ? "Mock Interview" : (isCustomRun ? `Custom (${customTopic})` : "Standard Shift")}`,
     `Grade: ${$("finalGrade").textContent} | Score: ${score} | Time: ${$("finalTime").textContent}`,
-    `Incidents: ${total}/${total} | Hints: ${totalHints} | Failed Deploys: ${wrong}`,
-    `Debrief: ${$("debriefText").textContent}`,
-  ].join("\n");
+    `Hints: ${totalHints} | Failed Deploys: ${wrong}`,
+  ];
+  if (avg) lines.push(`Readiness: ${avg.verdict} (Diagnosis ${avg.diagnosis}/5, Safety ${avg.production_safety}/5, Comm ${avg.communication}/5)`);
+  lines.push(`Debrief: ${$("debriefText").textContent}`);
   try {
-    await navigator.clipboard.writeText(report);
+    await navigator.clipboard.writeText(lines.join("\n"));
     $("copyReport").textContent = "Copied!";
     setTimeout(() => { $("copyReport").textContent = "Copy Shift Report"; }, 1800);
   } catch {
@@ -1104,10 +1443,11 @@ $("copyReport").onclick = async () => {
 };
 
 $("restart").onclick = () => {
-  level = 0; wrong = 0; totalHints = 0; score = 0;
+  isCustomRun = false; customTopic = "";
+  level = 0; wrong = 0; totalHints = 0; score = 0; rubrics = [];
   setResult("");
   startClock();
-  loadIncident();
+  loadBuiltIn(0);
 };
 
 $("lang").onchange = () => {
@@ -1116,7 +1456,7 @@ $("lang").onchange = () => {
   updateTranslateBtn();
   if (!$("game").hidden) {
     updateHud();
-    if (currentText) renderEvidence(currentText, currentKind);
+    if (currentText) renderLines(currentText, currentKind);
   }
 };
 $("speaker").onchange = () => { if (!$("game").hidden) updateHud(); };
