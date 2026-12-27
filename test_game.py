@@ -324,6 +324,14 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(body)["hints_left"], 1)
 
+            status, body = self._request("/fix", {"level": 0, "fix": 3, "reason": "raising pool"})
+            self.assertEqual(status, 200)
+            bad_res = json.loads(body)
+            self.assertFalse(bad_res["solved"])
+            self.assertIn("100/100", bad_res["consequence"]["metrics"])
+            self.assertIn("PostgresFATAL", bad_res["consequence"]["log"])
+            self.assertEqual(bad_res["consequence"]["health_delta"], -15)
+
             status, body = self._request("/fix", {"level": 0, "fix": 1, "reason": "connection never returned"})
             self.assertEqual(status, 200)
             self.assertTrue(json.loads(body)["solved"])
@@ -422,10 +430,23 @@ class ServerTest(unittest.TestCase):
             self.assertNotIn("answer", gen_data)
             sid = gen_data["level"]
 
-            with mock.patch("sarvam.run_diagnostic", return_value="NAME READY STATUS RESTARTS\nworker 0/1 CrashLoopBackOff 9"):
-                status, body = self._request("/exec", {"level": sid, "command": "kubectl get pods"})
+            with mock.patch("sarvam.run_diagnostic", return_value="NAME READY STATUS RESTARTS\nworker 0/1 CrashLoopBackOff 9") as m_exec:
+                status, body = self._request(
+                    "/exec",
+                    {"level": sid, "command": "kubectl get pods", "extra_logs": "restarted once", "current_metrics": "CPU: 90%"},
+                )
             self.assertEqual(status, 200)
             self.assertIn("CrashLoopBackOff", json.loads(body)["output"])
+            self.assertEqual(m_exec.call_args.kwargs["extra_logs"], "restarted once")
+            self.assertEqual(m_exec.call_args.kwargs["current_metrics"], "CPU: 90%")
+
+            with mock.patch("sarvam.fix_consequence", return_value={"log": "ERROR still crashing", "metrics": "Restarts: 19", "reaction": "Restarting node didn't stop the OOM!", "health_delta": -15, "error_delta": 14}) as m_cons:
+                status, body = self._request("/fix", {"level": sid, "fix": 1, "reason": "restart"})
+            self.assertEqual(status, 200)
+            cons_res = json.loads(body)
+            self.assertFalse(cons_res["right"])
+            self.assertEqual(cons_res["consequence"]["metrics"], "Restarts: 19")
+            m_cons.assert_called_once()
 
             with mock.patch("sarvam.interview_probe", return_value="How do you set requests vs limits safely?"):
                 with mock.patch("sarvam.speak", return_value="QVVESQ=="):

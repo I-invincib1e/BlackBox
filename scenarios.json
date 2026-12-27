@@ -22,7 +22,24 @@
       "Trace what happens to the connection when the cart is empty."
     ],
     "keywords": ["connection", "return", "leak", "finally", "pool"],
-    "keyterms": ["pool.get", "pool.put", "try finally", "empty cart", "connection leak", "deploy v42"]
+    "keyterms": ["pool.get", "pool.put", "try finally", "empty cart", "connection leak", "deploy v42"],
+    "consequences": {
+      "0": {
+        "log": "12:04:01 WARN  checkout-api restarted — DB pool reset 0/10\n12:04:08 ERROR /checkout TimeoutError: pool leaked right back to 10/10!",
+        "metrics": "CPU: 28%  |  Memory: 39%  |  DB Pool: 10/10 active (re-exhausted in 7s)  |  Errors: 84%",
+        "reaction": "Restarting only bought us 7 seconds! The pool already leaked right back to 10/10."
+      },
+      "2": {
+        "log": "12:04:12 INFO  scaled checkout-api vCPU 2 -> 4\n12:04:18 ERROR /checkout TimeoutError: CPU idle at 12%, pool still 10/10",
+        "metrics": "CPU: 12%  |  Memory: 41%  |  DB Pool: 10/10 active  |  Errors: 79%",
+        "reaction": "Adding CPU did nothing—our workers are sitting idle waiting on DB connections."
+      },
+      "3": {
+        "log": "12:04:20 WARN  pool max_size bumped 10 -> 100\n12:04:31 ERROR PostgresFATAL: remaining connection slots reserved (100/100 used)",
+        "metrics": "CPU: 26%  |  DB CPU: 94%  |  DB Pool: 100/100 exhausted  |  Errors: 95%",
+        "reaction": "Raising pool size to 100 just pushed Postgres to 100/100 connections and 94% CPU!"
+      }
+    }
   },
   {
     "id": "slow",
@@ -46,7 +63,24 @@
       "Look at the query execution time versus the indexes listed on the orders table."
     ],
     "keywords": ["index", "slow", "email", "scan", "held"],
-    "keyterms": ["orders.email", "SELECT", "4 million rows", "full table scan", "history"]
+    "keyterms": ["orders.email", "SELECT", "4 million rows", "full table scan", "history"],
+    "consequences": {
+      "1": {
+        "log": "14:13:05 WARN  DB pool expanded 10 -> 100\n14:13:14 ERROR 100 concurrent seq-scans saturating disk I/O (p99=24.1s)",
+        "metrics": "DB IOPS: 100% saturated  |  DB Pool: 100/100 held ~22s  |  Errors: 94%",
+        "reaction": "100 concurrent table scans just hammered disk I/O to 100% and doubled latency!"
+      },
+      "2": {
+        "log": "14:13:20 WARN  Postgres restarted — buffer cache cold\n14:13:29 ERROR /history query now taking 16.4s on cold disk reads",
+        "metrics": "Cache Hit: 14%  |  DB Pool: 10/10 (held ~16s)  |  Errors: 91%",
+        "reaction": "Restarting the DB wiped the buffer cache—the scans are even slower now!"
+      },
+      "3": {
+        "log": "14:13:40 INFO  suppressed TimeoutError logger\n14:13:44 CRIT  customers still hitting HTTP 504 Gateway Timeout silently",
+        "metrics": "Logged Errors: 0  |  Actual HTTP 504s: 82%  |  DB Pool: 10/10 held ~10s",
+        "reaction": "Hiding the error log made us blind—customers are still getting 504s!"
+      }
+    }
   },
   {
     "id": "cache",
@@ -70,7 +104,24 @@
       "Look at how many keys exist in Redis and what key name get_profile passes to cache.get."
     ],
     "keywords": ["key", "user_id", "shared", "user", "overwrite"],
-    "keyterms": ["get_profile", "req.user_id", "cache.get", "cache.set", "Redis", "TTL"]
+    "keyterms": ["get_profile", "req.user_id", "cache.get", "cache.set", "Redis", "TTL"],
+    "consequences": {
+      "0": {
+        "log": "15:06:02 INFO  cache TTL lowered 300s -> 30s\n15:06:05 WARN  GET /me user=1103 still received user=4819 profile from key=profile",
+        "metrics": "Cache hit rate: 97%  |  Total Redis keys: 1  |  Data Leak: ACTIVE",
+        "reaction": "Lowering TTL to 30s just rotates *whose* account gets leaked every 30 seconds!"
+      },
+      "2": {
+        "log": "15:06:18 INFO  Redis upgraded to 16 GB\n15:06:21 WARN  Total keys still 1 — user=7102 saw user=4819 data",
+        "metrics": "Redis Memory: 0.01% used  |  Total Redis keys: 1  |  Data Leak: ACTIVE",
+        "reaction": "Redis still only has 1 key! Memory isn't why everyone gets the same profile."
+      },
+      "3": {
+        "log": "15:06:30 INFO  changed /me handler to POST\n15:06:34 ERROR mobile clients broke with HTTP 405; remaining calls still leak key=profile",
+        "metrics": "HTTP 405 Errors: 64%  |  Total Redis keys: 1  |  Data Leak: ACTIVE",
+        "reaction": "Switching to POST broke mobile clients with 405s and the cache key is still shared!"
+      }
+    }
   },
   {
     "id": "retry",
@@ -94,7 +145,24 @@
       "Compare inbound checkout traffic with outbound gateway calls and look at the loop condition."
     ],
     "keywords": ["loop", "while", "backoff", "cap", "flood", "retry", "limit"],
-    "keyterms": ["while True", "gateway.post", "429", "Too Many Requests", "exponential backoff", "retry cap"]
+    "keyterms": ["while True", "gateway.post", "429", "Too Many Requests", "exponential backoff", "retry cap"],
+    "consequences": {
+      "1": {
+        "log": "16:17:01 WARN  gateway timeout raised 2s -> 60s\n16:17:19 ERROR all payment worker threads blocked waiting; gateway still returning HTTP 429",
+        "metrics": "Worker Threads: 100% blocked  |  Outbound calls: 590 req/s  |  Errors: 96%",
+        "reaction": "Raising timeout to 60s jammed all worker threads and we're still getting 429s!"
+      },
+      "2": {
+        "log": "16:17:30 WARN  payment-worker pods restarted\n16:17:38 ERROR in-flight checkouts immediately re-entered while True loop -> 710 req/s",
+        "metrics": "Inbound: 20 req/s  |  Outbound gateway calls: 710 req/s  |  Errors: 93%",
+        "reaction": "Pod restart made it worse—queued checkouts stormed the gateway at 710 req/s!"
+      },
+      "3": {
+        "log": "16:17:45 WARN  TLS verification disabled (insecure)\n16:17:48 ERROR Security alert triggered; gateway still returning HTTP 429 Too Many Requests",
+        "metrics": "TLS: DISABLED  |  Outbound calls: 640 req/s  |  Errors: 91%",
+        "reaction": "Disabling TLS didn't fix rate limiting at all—and now security is paging us too!"
+      }
+    }
   },
   {
     "id": "oom",
@@ -116,6 +184,23 @@
     "answer": 1,
     "hints": [],
     "keywords": ["buffer", "memory", "oom", "unbounded", "flush", "append", "grow"],
-    "keyterms": ["AUDIT_BUFFER", "exit code 137", "OOMKilled", "raw_bytes", "flush", "memory leak"]
+    "keyterms": ["AUDIT_BUFFER", "exit code 137", "OOMKilled", "raw_bytes", "flush", "memory leak"],
+    "consequences": {
+      "0": {
+        "log": "18:24:10 INFO  container CPU doubled 2 -> 4\n18:26:02 ERROR OOMKilled (exit code 137) again at 2.0 GB RSS",
+        "metrics": "Heap: +95 MB/min  |  CPU: 9%  |  CrashLoop: ACTIVE",
+        "reaction": "Doubling CPU didn't touch memory—the worker just OOMKilled at 2.0 GB again!"
+      },
+      "2": {
+        "log": "18:24:40 INFO  no DB query affected by req.path\n18:25:55 ERROR heap reached 1.98 GB — OOMKilled (exit code 137)",
+        "metrics": "Heap: +90 MB/min  |  CPU: 18%  |  CrashLoop: ACTIVE",
+        "reaction": "This isn't a database index issue—process RAM just blew past 2.0 GB again!"
+      },
+      "3": {
+        "log": "18:25:10 WARN  cron restarts dropping in-flight connections every 10m\n18:26:20 CRIT  traffic spike pushed heap to 2.0 GB in 6m — OOMKilled before cron ran!",
+        "metrics": "Heap: +160 MB/min  |  Dropped Requests: 34%  |  OOMKilled in 6m",
+        "reaction": "Scheduled restarts drop live users AND a traffic spike OOMKilled us in 6 minutes!"
+      }
+    }
   }
 ]

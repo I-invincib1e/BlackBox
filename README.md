@@ -9,6 +9,8 @@ Built for the **Sarvam Year-End Hackathon** (*Learn a New Skill* track).
 
 - **Infinite Custom Incident Lab (`POST /generate`)**: Type *any* tech stack or outage (`Kubernetes CrashLoopBackOff`, `Postgres Deadlock`, `Redis Stampede`, `Kafka Lag`) + seniority (`Junior`, `Senior`, `Staff`) — `sarvam-105b-conversations` (`json_schema`) generates a full, voice-acted incident drill on demand.
 - **Interactive Diagnostic Shell (`POST /exec`)**: Don't just read static tabs — run real CLI diagnostics (`git log -n 3`, `top`, `curl -i /health`, `EXPLAIN`, `kubectl get pods`) inside the terminal and get telemetry-consistent stdout/stderr.
+- **Dynamic System State & Consequences (`POST /fix`)**: Bad deploys aren't just "try again"—restarting clears pools briefly before re-exhausting them, raising pool size saturates Postgres CPU (`100/100`), service health & error rates degrade under bad fixes and SLA delay, and Logs/Metrics/Shell/Teammate Q&A all react to the mutated state.
+- **Persistent Performance & Learning History**: Tracks past shifts, custom drills, Personal Best scores, clean-solve percentages, interview readiness trends, and category mastery (`Connection Leaks`, `SQL Indexing`, `Cache Keys`, `Retry Storms`, `Memory Leaks`, plus custom topics).
 - **Mock On-Call Interview Mode (`POST /interview`)**: After fixing an incident, defend your rollout strategy, canary checks, and rollback triggers to an AI Staff Lead (`bulbul:v4-flash` voice + rubric grading) for a **Hire Readiness Scorecard**.
 - **Full Sarvam Voice & Multilingual Stack**:
   - **11 Languages (`bulbul:v4-flash`, `saaras:v4`, `mayura:v1`, `/text-lid`, `sarvam-105b-conversations`)**: English, Hindi, Bengali, Tamil, Telugu, Kannada, Malayalam, Marathi, Gujarati, Punjabi, and Odia.

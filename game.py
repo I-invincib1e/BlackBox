@@ -82,6 +82,7 @@ def normalize_scenario(raw):
         "hints": hints,
         "keywords": keywords,
         "keyterms": keyterms,
+        "consequences": raw.get("consequences") if isinstance(raw.get("consequences"), dict) else {},
     }
 
 
@@ -234,12 +235,50 @@ def offline_debrief(stats):
     )
 
 
-def check(level, fix, reason, judge=None):
+def offline_consequence(level, fix):
+    """Return realistic system side effects when a wrong fix is deployed."""
+    s = get_scenario(level)
+    preset = (s.get("consequences") or {}).get(str(fix))
+    if isinstance(preset, dict) and preset.get("log") and preset.get("metrics"):
+        return {
+            "log": preset["log"],
+            "metrics": preset["metrics"],
+            "reaction": preset.get("reaction", "That deploy didn't fix the root cause—errors are climbing."),
+            "health_delta": -15,
+            "error_delta": 14,
+        }
+    fix_label = s["fixes"][fix]
+    svc = s.get("service", "prod-api")
+    return {
+        "log": f"WARN  deployed '{fix_label}' on {svc}\nERROR symptom persists — alerts firing at higher rate",
+        "metrics": f"{s['evidence']['metrics']}  |  Post-deploy: DEGRADED",
+        "reaction": f"'{fix_label}' didn't stop the outage on {svc}—metrics are still degrading!",
+        "health_delta": -15,
+        "error_delta": 14,
+    }
+
+
+def check(level, fix, reason, judge=None, consequence=None):
     """A fix counts only if it is right AND the player can say why."""
     s = get_scenario(level)
     right = fix == s["answer"]
     if not right:
-        return {"right": False, "explained": False, "solved": False, "judge": "none", "feedback": ""}
+        cons = None
+        if consequence is not None:
+            try:
+                cons = consequence(s, s["fixes"][fix], fix)
+            except Exception as err:
+                print("Consequence fallback:", err)
+        if not cons:
+            cons = offline_consequence(level, fix)
+        return {
+            "right": False,
+            "explained": False,
+            "solved": False,
+            "judge": "none",
+            "feedback": "",
+            "consequence": cons,
+        }
 
     cleaned = (reason or "").strip()
     if not cleaned:

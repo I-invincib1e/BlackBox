@@ -208,10 +208,18 @@ class Handler(BaseHTTPRequestHandler):
                 history = d.get("history", [])
                 if not isinstance(history, list):
                     history = []
+                extra_logs = str(d.get("extra_logs", ""))[:1200]
+                current_metrics = str(d.get("current_metrics", ""))[:300]
                 if not sarvam.has_key():
                     return self.send({"command": cmd, "output": game.offline_exec(level, cmd), "mode": "text"})
                 try:
-                    output = sarvam.run_diagnostic(game.get_scenario(level), cmd, history=history)
+                    output = sarvam.run_diagnostic(
+                        game.get_scenario(level),
+                        cmd,
+                        history=history,
+                        extra_logs=extra_logs,
+                        current_metrics=current_metrics,
+                    )
                     mode = "llm"
                 except Exception as err:
                     print("Sarvam exec error:", err)
@@ -239,6 +247,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(history, list):
                     history = []
                 question = question.strip()[:MAX_TEXT_CHARS]
+                extra_logs = str(d.get("extra_logs", ""))[:1200]
+                current_metrics = str(d.get("current_metrics", ""))[:300]
                 reply_lang = lang
                 if d.get("auto_lang") and sarvam.has_key():
                     try:
@@ -251,7 +261,14 @@ class Handler(BaseHTTPRequestHandler):
                     text = game.offline_teammate_reply(level, question)
                     return self.send({"text": text, "audio": None, "mode": "text", "lang": reply_lang})
                 try:
-                    answer_text = sarvam.reply(game.get_scenario(level), question, LANGS[reply_lang], history=history)
+                    answer_text = sarvam.reply(
+                        game.get_scenario(level),
+                        question,
+                        LANGS[reply_lang],
+                        history=history,
+                        extra_logs=extra_logs,
+                        current_metrics=current_metrics,
+                    )
                 except Exception as err:
                     print("Sarvam reply error:", err)
                     answer_text = game.offline_teammate_reply(level, question)
@@ -291,7 +308,10 @@ class Handler(BaseHTTPRequestHandler):
                     if sarvam.has_key()
                     else None
                 )
-                return self.send(game.check(level, fix, reason, judge=judge_fn))
+                consequence_fn = None
+                if isinstance(level, str) and sarvam.has_key():
+                    consequence_fn = lambda scen, fix_text, _idx: sarvam.fix_consequence(scen, fix_text, LANGS[lang])
+                return self.send(game.check(level, fix, reason, judge=judge_fn, consequence=consequence_fn))
             if path == "/interview":
                 level = _level_field(d)
                 s = game.get_scenario(level)

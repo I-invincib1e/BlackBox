@@ -232,6 +232,71 @@
   .svc { font: 600 0.78rem/1 var(--mono); color: var(--blue); }
   .incident-title { margin: 0; font-size: 1.1rem; }
 
+  /* Live System Health Bar & Persistent Learning History */
+  .health-strip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding: 8px 10px;
+    background: #070a0f;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font: 600 0.74rem/1 var(--mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .health-bar {
+    flex: 1;
+    height: 7px;
+    background: var(--panel-2);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .health-fill {
+    height: 100%;
+    width: 48%;
+    background: var(--amber);
+    transition: width 0.35s ease, background-color 0.35s ease;
+  }
+  .history-card {
+    margin-top: 18px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .history-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .history-head h3 { margin: 0; font-size: 1rem; }
+  .mastery-list { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .mastery-pill {
+    font: 600 0.72rem/1 var(--mono);
+    padding: 5px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--muted);
+  }
+  .mastery-pill.mastered { border-color: rgba(34, 197, 94, 0.5); color: var(--green); background: rgba(34, 197, 94, 0.1); }
+  .mastery-pill.practicing { border-color: rgba(245, 166, 35, 0.5); color: var(--amber); background: rgba(245, 166, 35, 0.08); }
+  .history-table {
+    width: 100%;
+    border-collapse: collapse;
+    font: 0.78rem/1.4 var(--mono);
+  }
+  .history-table th, .history-table td {
+    text-align: left;
+    padding: 7px 8px;
+    border-top: 1px solid var(--border);
+  }
+  .history-table th { color: var(--muted); font-size: 0.7rem; text-transform: uppercase; border-top: none; }
+
   /* Evidence Inspector + Shell */
   .tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; justify-content: space-between; align-items: center; }
   .tabs-left { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -509,6 +574,18 @@
         </form>
       </div>
     </div>
+
+    <div id="historyCard" class="history-card">
+      <div class="history-head">
+        <h3>Performance &amp; Learning History</h3>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span id="historySummary" class="pill">0 Runs Saved</span>
+          <button type="button" id="clearHistoryBtn" class="mini-btn" hidden>Clear History</button>
+        </div>
+      </div>
+      <div id="masteryList" class="mastery-list"></div>
+      <div id="historyBody"></div>
+    </div>
   </section>
 
   <section id="game" hidden>
@@ -534,6 +611,11 @@
           <span id="interviewBadge" class="pill text" hidden>Interview Mode</span>
         </div>
         <div class="card-body">
+          <div class="health-strip">
+            <span id="healthLabel">HEALTH 48%</span>
+            <div class="health-bar"><div id="healthFill" class="health-fill"></div></div>
+            <span id="errLabel" style="color:var(--red)">ERR 62%</span>
+          </div>
           <div class="tabs">
             <div class="tabs-left">
               <button type="button" data-k="logs" aria-pressed="false">Logs</button>
@@ -621,7 +703,10 @@
 
   <section id="debrief" class="debrief" hidden>
     <div id="debriefEyebrow" class="eyebrow" style="color:var(--green)">Shift Complete</div>
-    <h2 id="debriefHeading" style="margin:0 0 8px">Post-Incident Shift Debrief</h2>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+      <h2 id="debriefHeading" style="margin:0">Post-Incident Shift Debrief</h2>
+      <span id="personalBestBadge" class="pill live" hidden>New Personal Best!</span>
+    </div>
     <div class="score-grid">
       <div class="score-box"><span>Grade</span><strong id="finalGrade">S</strong></div>
       <div class="score-box"><span>Total Score</span><strong id="finalScore">0</strong></div>
@@ -650,12 +735,22 @@
 const $ = id => document.getElementById(id);
 const MAX_RECORD_SECONDS = 28;
 const SCENARIO_IDS = ["pool", "slow", "cache", "retry", "oom"];
+const CORE_SKILLS = [
+  { id: "pool", label: "Connection Leaks" },
+  { id: "slow", label: "SQL Indexing" },
+  { id: "cache", label: "Cache Keys" },
+  { id: "retry", label: "Retry Storms" },
+  { id: "oom", label: "Memory Leaks" },
+];
+const RUNS_KEY = "blackbox_runs_v1";
+const MASTERY_KEY = "blackbox_mastery_v1";
 
 let level = 0, isCustomRun = false, customTopic = "", total = 5;
 let hints = 0, hintsLeft = 0, totalHints = 0, wrong = 0, incidentWrong = 0, score = 0;
 let selectedFix = 0, seen = new Set(), history = [], shellLog = [], rubrics = [];
 let currentKind = "", currentText = "", translatedText = "", showingTranslation = false, currentCallText = "";
-let busy = false, shiftStart = 0, clockTimer = null;
+let serviceHealth = 48, errorRate = 62, extraLogs = [], dynamicMetrics = "", currentTitle = "";
+let busy = false, shiftStart = 0, clockTimer = null, slaTicks = 0;
 let activeAudio = null, lastAudio = null, debriefAudio = null;
 let recorder = null, recordTimer = null, recordTarget = null;
 
@@ -683,12 +778,121 @@ function elapsedSec() {
 function startClock() {
   if (clockTimer) clearInterval(clockTimer);
   shiftStart = Date.now();
+  slaTicks = 0;
   $("clock").textContent = "00:00";
-  clockTimer = setInterval(() => { $("clock").textContent = fmtTime(elapsedSec()); }, 1000);
+  clockTimer = setInterval(() => {
+    const sec = elapsedSec();
+    $("clock").textContent = fmtTime(sec);
+    if (!$("game").hidden && $("defensePane").hidden && sec > 0 && Math.floor(sec / 15) > slaTicks) {
+      slaTicks = Math.floor(sec / 15);
+      mutateHealth(-3, 2);
+    }
+  }, 1000);
 }
 
 function stopClock() {
   if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
+}
+
+function updateHealthUI() {
+  $("healthLabel").textContent = `HEALTH ${serviceHealth}%`;
+  $("errLabel").textContent = `ERR ${errorRate}%`;
+  const fill = $("healthFill");
+  fill.style.width = `${serviceHealth}%`;
+  fill.style.background = serviceHealth >= 75 ? "var(--green)" : serviceHealth >= 40 ? "var(--amber)" : "var(--red)";
+}
+
+function mutateHealth(hDelta, eDelta) {
+  serviceHealth = Math.max(5, Math.min(100, serviceHealth + hDelta));
+  errorRate = Math.max(0, Math.min(99, errorRate + eDelta));
+  updateHealthUI();
+}
+
+function loadStore(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveStore(key, val) {
+  try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
+}
+
+function recordMastery(skillId, label, clean) {
+  const m = loadStore(MASTERY_KEY, {});
+  const cur = m[skillId] || { label, attempts: 0, clean: 0 };
+  cur.label = label;
+  cur.attempts += 1;
+  if (clean) cur.clean += 1;
+  m[skillId] = cur;
+  saveStore(MASTERY_KEY, m);
+}
+
+function renderHistoryPanel() {
+  const runs = loadStore(RUNS_KEY, []);
+  const mastery = loadStore(MASTERY_KEY, {});
+  $("historySummary").textContent = `${runs.length} Run${runs.length === 1 ? "" : "s"} Saved`;
+  $("clearHistoryBtn").hidden = runs.length === 0 && Object.keys(mastery).length === 0;
+
+  const extraSkills = Object.entries(mastery)
+    .filter(([id]) => !CORE_SKILLS.some(c => c.id === id))
+    .map(([id, info]) => ({ id, label: info.label }));
+  const allSkills = [...CORE_SKILLS, ...extraSkills];
+
+  $("masteryList").replaceChildren(
+    ...allSkills.map(sk => {
+      const info = mastery[sk.id];
+      const pill = document.createElement("span");
+      pill.className = "mastery-pill";
+      if (info && info.clean > 0) {
+        pill.classList.add("mastered");
+        pill.textContent = `${sk.label} (${info.clean}/${info.attempts} clean)`;
+      } else if (info && info.attempts > 0) {
+        pill.classList.add("practicing");
+        pill.textContent = `${sk.label} (0/${info.attempts} clean)`;
+      } else {
+        pill.textContent = `${sk.label} · Untested`;
+      }
+      return pill;
+    })
+  );
+
+  const body = $("historyBody");
+  if (!runs.length) {
+    const empty = document.createElement("div");
+    empty.style.cssText = "color:var(--muted);font-size:0.86rem";
+    empty.textContent = "Complete a shift or custom drill to record your score trend, speed, and category mastery.";
+    body.replaceChildren(empty);
+    return;
+  }
+
+  const tbl = document.createElement("table");
+  tbl.className = "history-table";
+  const thead = document.createElement("thead");
+  const hr = document.createElement("tr");
+  ["When", "Track / Topic", "Grade", "Score", "Time", "Fails", "Readiness"].forEach(h => {
+    const th = document.createElement("th");
+    th.textContent = h;
+    hr.appendChild(th);
+  });
+  thead.appendChild(hr);
+
+  const tbody = document.createElement("tbody");
+  runs.slice(0, 6).forEach(r => {
+    const tr = document.createElement("tr");
+    const when = new Date(r.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    [when, r.topic, r.grade, String(r.score), fmtTime(r.elapsed_s), String(r.wrong), r.verdict || "—"].forEach(val => {
+      const td = document.createElement("td");
+      td.textContent = val;
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+  tbl.append(thead, tbody);
+  body.replaceChildren(tbl);
 }
 
 function speakerName() {
@@ -882,10 +1086,16 @@ function enterIncidentUI(s) {
   seen.clear();
   history = [];
   shellLog = [];
+  extraLogs = [];
+  dynamicMetrics = "";
   currentKind = "";
   currentText = "";
   translatedText = "";
   showingTranslation = false;
+  serviceHealth = 48;
+  errorRate = 62;
+  updateHealthUI();
+  currentTitle = s.title || "";
   lastAudio = null;
   $("replay").hidden = true;
   $("pager").hidden = true;
@@ -999,6 +1209,7 @@ function goHome() {
   $("pager").hidden = false;
   setResult("");
   setGlobalErr("");
+  renderHistoryPanel();
 }
 
 function computeAvgRubric() {
@@ -1017,6 +1228,25 @@ async function showDebrief() {
   const solvedCount = isCustomRun ? 1 : total;
   const grade = wrong === 0 && totalHints <= 2 ? "S" : wrong <= 2 ? "A" : "B";
   const avgRubric = computeAvgRubric();
+
+  const existingRuns = loadStore(RUNS_KEY, []);
+  const prevBest = existingRuns.reduce((mx, r) => Math.max(mx, Number(r.score || 0)), 0);
+  $("personalBestBadge").hidden = !(score > prevBest);
+  const runEntry = {
+    id: Date.now(),
+    ts: Date.now(),
+    mode: avgRubric ? "interview" : (isCustomRun ? "custom" : "shift"),
+    topic: isCustomRun ? customTopic : "5-Incident Shift",
+    grade,
+    score,
+    elapsed_s: elapsed,
+    hints: totalHints,
+    wrong,
+    verdict: avgRubric ? avgRubric.verdict : "",
+    rubric: avgRubric,
+  };
+  saveStore(RUNS_KEY, [runEntry, ...existingRuns].slice(0, 25));
+  renderHistoryPanel();
 
   $("game").hidden = true;
   $("debrief").hidden = false;
@@ -1090,13 +1320,20 @@ document.querySelectorAll("[data-k]").forEach(btn => {
     btn.setAttribute("aria-pressed", "true");
     seen.add(kind);
     try {
-      const r = await post("/evidence", { level, kind });
+      let text;
+      if (kind === "metrics" && dynamicMetrics) {
+        text = dynamicMetrics;
+      } else {
+        const r = await post("/evidence", { level, kind });
+        text = r.text;
+        if (kind === "logs" && extraLogs.length) text += "\n" + extraLogs.join("\n");
+      }
       currentKind = kind;
-      currentText = r.text;
+      currentText = text;
       translatedText = "";
       showingTranslation = false;
       updateTranslateBtn();
-      renderLines(r.text, kind);
+      renderLines(text, kind);
     } catch (err) {
       setResult(err.message, "err");
     }
@@ -1129,7 +1366,13 @@ async function runShellCommand(cmd) {
   setBusy(true);
   $("execBtn").textContent = "...";
   try {
-    const r = await post("/exec", { level, command: clean, history: shellLog });
+    const r = await post("/exec", {
+      level,
+      command: clean,
+      history: shellLog,
+      extra_logs: extraLogs.join("\n"),
+      current_metrics: dynamicMetrics,
+    });
     shellLog.push({ command: r.command, output: r.output });
     seen.add("shell");
     clearTabSelection();
@@ -1202,6 +1445,8 @@ async function askTeammate(question, overrideLang = null) {
       auto_lang: !overrideLang && $("autoMic").checked,
       speaker: $("speaker").value,
       history,
+      extra_logs: extraLogs.join("\n"),
+      current_metrics: dynamicMetrics,
     });
     history.push({ role: "user", content: q }, { role: "assistant", content: r.text });
     const badge = r.lang && r.lang !== $("lang").value ? `${speakerName()} · ${r.lang}` : speakerName();
@@ -1270,12 +1515,43 @@ $("apply").onclick = async () => {
       incidentWrong++;
       updateHud();
       if (!r.right) {
-        setResult("Production still failing — inspect telemetry and pick another fix.", "err");
+        const c = r.consequence;
+        if (c) {
+          mutateHealth(c.health_delta || -15, c.error_delta || 14);
+          if (c.log) extraLogs.push(c.log);
+          if (c.metrics) dynamicMetrics = c.metrics;
+          if (currentKind === "logs") {
+            showingTranslation = false;
+            translatedText = "";
+            updateTranslateBtn();
+            currentText = (currentText ? currentText + "\n" : "") + (c.log || "");
+            renderLines(currentText, "logs");
+          } else if (currentKind === "metrics" && dynamicMetrics) {
+            showingTranslation = false;
+            translatedText = "";
+            updateTranslateBtn();
+            currentText = dynamicMetrics;
+            renderLines(currentText, "metrics");
+          }
+          if (c.reaction) {
+            addMessage("teammate", `${speakerName()} · Production Alert`, c.reaction, null, "hint");
+            history.push({ role: "assistant", content: c.reaction });
+          }
+          setResult(c.reaction || "Deploy worsened production state — inspect Logs & Metrics!", "err");
+        } else {
+          setResult("Production still failing — inspect telemetry and pick another fix.", "err");
+        }
       } else {
         setResult(r.feedback ? `Right fix — ${r.feedback}` : "Right fix. Explain the root cause clearly.", "err");
       }
       return;
     }
+    serviceHealth = 100;
+    errorRate = 0;
+    updateHealthUI();
+    const skillId = isCustomRun ? `custom_${customTopic.toLowerCase().replace(/[^a-z0-9]+/g, "_")}` : (SCENARIO_IDS[level] || String(level));
+    const skillLabel = isCustomRun ? customTopic : (CORE_SKILLS[level]?.label || currentTitle);
+    recordMastery(skillId, skillLabel, incidentWrong === 0 && hints === 0);
     const gained = Math.max(250, 1000 - hints * 150 - incidentWrong * 75);
     score += gained;
     updateHud();
@@ -1460,6 +1736,14 @@ $("lang").onchange = () => {
   }
 };
 $("speaker").onchange = () => { if (!$("game").hidden) updateHud(); };
+$("clearHistoryBtn").onclick = () => {
+  try {
+    localStorage.removeItem(RUNS_KEY);
+    localStorage.removeItem(MASTERY_KEY);
+  } catch {}
+  renderHistoryPanel();
+};
+renderHistoryPanel();
 checkHealth();
 </script>
 </body>
