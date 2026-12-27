@@ -1,0 +1,18 @@
+[
+ {"id":"pool","title":"Checkout is failing","call":"Hey, checkout is throwing errors for every customer. I need you on this now.",
+  "evidence":{
+   "logs":"12:01 ERROR /checkout TimeoutError: no free DB connection (pool 10/10)\n12:01 ERROR /checkout TimeoutError: no free DB connection (pool 10/10)\n11:58 INFO deploy v42 finished",
+   "metrics":"CPU 22%  |  memory 41%  |  DB connections 10/10, never drops",
+   "code":"def checkout(cart):\n    conn = pool.get()\n    total = price(conn, cart)\n    if total == 0:\n        return 'empty'\n    save(conn, cart, total)\n    pool.put(conn)"},
+  "fixes":["Restart the server","Always return the connection (try/finally)","Add more CPU","Raise the pool size to 100"],"answer":1,
+  "hints":["Look at whether the connection count ever goes down.","Trace what happens to the connection when the cart is empty."],
+  "keywords":["connection","return","leak","finally","pool"]},
+ {"id":"slow","title":"It is down again","call":"Same error is back after your fix. This time you are on your own.",
+  "evidence":{
+   "logs":"14:10 WARN query took 9.8s: SELECT * FROM orders WHERE email = ?\n14:10 ERROR /checkout TimeoutError: no free DB connection (pool 10/10)",
+   "metrics":"CPU 35%  |  DB connections 10/10, each held about 10s  |  orders table: 4,000,000 rows",
+   "code":"def history(email):\n    with pool.connection() as conn:\n        return conn.execute('SELECT * FROM orders WHERE email = ?', [email])\n\n# indexes on orders: id"},
+  "fixes":["Add an index on orders.email","Raise the pool size to 100","Restart the database","Remove the error log"],"answer":0,
+  "hints":[],
+  "keywords":["index","slow","email","scan","held"]}
+]
