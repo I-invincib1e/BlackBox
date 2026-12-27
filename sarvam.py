@@ -9,7 +9,32 @@ import uuid
 
 BASE = "https://api.sarvam.ai"
 
-SPEAKERS = ("shubh", "priya", "rahul", "kavya", "aditya", "simran", "rohan", "shreya")
+SPEAKER_OPTIONS = (
+    {"id": "ishita_enhi_companion", "label": "Ishita (Bilingual)"},
+    {"id": "shubh_enhi_companion", "label": "Shubh (Bilingual)"},
+    {"id": "priya_hi_recovery", "label": "Priya (Incident Desk)"},
+    {"id": "rohan_en_recovery", "label": "Rohan (Incident Desk)"},
+    {"id": "simran_en_customer", "label": "Simran (English)"},
+    {"id": "kavya_hi_conversational", "label": "Kavya (Hindi/EN)"},
+    {"id": "rahul_hi_conversational", "label": "Rahul (Hindi/EN)"},
+    {"id": "dev_en_conversational", "label": "Dev (English)"},
+)
+
+SPEAKER_ALIASES = {
+    "ishita": "ishita_enhi_companion",
+    "shubh": "shubh_enhi_companion",
+    "priya": "priya_hi_recovery",
+    "rohan": "rohan_en_recovery",
+    "simran": "simran_en_customer",
+    "kavya": "kavya_hi_conversational",
+    "rahul": "rahul_hi_conversational",
+    "dev": "dev_en_conversational",
+    "aditya": "aditya_hi_conversational",
+    "shreya": "shreya_hi_conversational",
+}
+
+SPEAKER_IDS = frozenset(item["id"] for item in SPEAKER_OPTIONS) | frozenset(SPEAKER_ALIASES.values())
+SPEAKERS = tuple(SPEAKER_IDS) + tuple(SPEAKER_ALIASES.keys())
 
 _MIME_EXTENSIONS = {
     "audio/webm": "audio.webm",
@@ -22,6 +47,17 @@ _MIME_EXTENSIONS = {
     "audio/mpeg": "audio.mp3",
     "audio/flac": "audio.flac",
 }
+
+
+def resolve_speaker(speaker):
+    """Map short names or persona IDs to valid bulbul:v4-flash speakers."""
+    if not speaker:
+        return "ishita_enhi_companion"
+    if speaker in SPEAKER_ALIASES:
+        return SPEAKER_ALIASES[speaker]
+    if speaker in SPEAKER_IDS:
+        return speaker
+    return "ishita_enhi_companion"
 
 
 def load_env(path=None):
@@ -144,16 +180,15 @@ def reply(scenario, question, language="English", history=None):
     return _chat(messages, temperature=0.4, max_tokens=180)
 
 
-def speak(text, code, speaker="shubh", pace=1.05):
-    """Synthesize speech WAV (base64) via Bulbul v3 REST API."""
-    chosen = speaker if speaker in SPEAKERS else "shubh"
+def speak(text, code, speaker="ishita_enhi_companion", pace=1.06):
+    """Synthesize speech WAV (base64) via Bulbul v4 Flash REST API."""
     out = _json(
         "/text-to-speech",
         {
             "text": text[:2500],
             "language_code": code,
-            "model": "bulbul:v3",
-            "speaker": chosen,
+            "model": "bulbul:v4-flash",
+            "speaker": resolve_speaker(speaker),
             "pace": pace,
             "output_audio_codec": "wav",
         },
@@ -193,6 +228,30 @@ def transcribe(audio, mime_type="audio/webm", language_code="unknown", mode="cod
     )
     out = _post("/speech-to-text", b"".join(parts), f"multipart/form-data; boundary={mark}")
     return out.get("transcript", "").strip()
+
+
+def identify_language(text):
+    """Detect language and script code via Sarvam Text LID API."""
+    out = _json("/text-lid", {"input": str(text or "")[:1000]})
+    return {
+        "language_code": out.get("language_code"),
+        "script_code": out.get("script_code"),
+    }
+
+
+def translate(text, target_language_code, source_language_code="auto", mode="code-mixed"):
+    """Translate text via Mayura v1 (supports code-mixed and colloquial styles)."""
+    out = _json(
+        "/translate",
+        {
+            "input": str(text or "")[:1000],
+            "source_language_code": source_language_code,
+            "target_language_code": target_language_code,
+            "model": "mayura:v1",
+            "mode": mode,
+        },
+    )
+    return out.get("translated_text", "").strip()
 
 
 def judge(scenario, fix_text, reason, language="English"):
@@ -256,7 +315,7 @@ if __name__ == "__main__":
     scenarios = json.loads((Path(__file__).parent / "scenarios.json").read_text(encoding="utf-8"))
     line = teammate(scenarios[0]["call"], "English")
     print("1. teammate:", line)
-    audio_b64 = speak(line, "en-IN", speaker="priya")
+    audio_b64 = speak(line, "en-IN", speaker="ishita_enhi_companion")
     wav_bytes = base64.b64decode(audio_b64)
     print("2. speak wav bytes:", len(wav_bytes))
     transcript = transcribe(
@@ -267,12 +326,14 @@ if __name__ == "__main__":
         keyterms=["checkout", "errors", "TimeoutError", "pool.put"],
     )
     print("3. transcribe:", transcript)
+    print("4. text-lid:", identify_language("checkout me pool leak ho raha hai"))
+    print("5. translate:", translate(scenarios[0]["call"], "hi-IN", source_language_code="en-IN"))
     ans = reply(scenarios[0], "When did the last deploy go out?", "English")
-    print("4. reply:", ans)
+    print("6. reply:", ans)
     verdict = judge(
         scenarios[0],
         scenarios[0]["fixes"][scenarios[0]["answer"]],
         "When the cart total is zero, checkout returns early before calling pool.put so connections leak.",
         "English",
     )
-    print("5. judge pass:", verdict)
+    print("7. judge pass:", verdict)

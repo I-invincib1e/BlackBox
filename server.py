@@ -22,6 +22,7 @@ LANGS = {
     "pa-IN": "Punjabi",
     "od-IN": "Odia",
 }
+TRANSLATE_MODES = ("code-mixed", "modern-colloquial", "classic-colloquial", "formal")
 MAX_AUDIO_BYTES = 3_000_000
 MAX_TEXT_CHARS = 2_000
 
@@ -40,8 +41,8 @@ def _level_field(data):
     return level
 
 
-def _lang_field(data, required=True):
-    lang = data.get("lang")
+def _lang_field(data, key="lang", required=True):
+    lang = data.get(key)
     if lang is None and not required:
         return "en-IN"
     if lang not in LANGS:
@@ -52,13 +53,13 @@ def _lang_field(data, required=True):
 def _speaker_field(data):
     speaker = data.get("speaker")
     if speaker is None:
-        return "priya"
+        return "ishita_enhi_companion"
     if speaker not in sarvam.SPEAKERS:
         raise ValueError(f"Unsupported speaker: {speaker!r}")
-    return speaker
+    return sarvam.resolve_speaker(speaker)
 
 
-def voice(line, code, speaker="priya", rephrase=True):
+def voice(line, code, speaker="ishita_enhi_companion", rephrase=True):
     """Optionally rephrase and synthesize speech via Sarvam, falling back cleanly to text."""
     if not sarvam.has_key():
         return {"text": line, "audio": None, "mode": "text"}
@@ -102,7 +103,7 @@ class Handler(BaseHTTPRequestHandler):
                     "ok": True,
                     "sarvam": sarvam.has_key(),
                     "languages": [{"code": k, "name": v} for k, v in LANGS.items()],
-                    "speakers": list(sarvam.SPEAKERS),
+                    "speakers": list(sarvam.SPEAKER_OPTIONS),
                 }
             )
         elif path == "/favicon.ico":
@@ -145,7 +146,19 @@ class Handler(BaseHTTPRequestHandler):
                     mode=mode,
                     keyterms=game.stt_keyterms(level),
                 )
-                return self.send({"text": transcript})
+                result = {"text": transcript}
+                if lang == "unknown" and transcript:
+                    try:
+                        lid = sarvam.identify_language(transcript)
+                        detected = lid.get("language_code")
+                        if detected in LANGS:
+                            result["detected_lang"] = detected
+                            result["detected_name"] = LANGS[detected]
+                        if lid.get("script_code"):
+                            result["script_code"] = lid["script_code"]
+                    except Exception as lid_err:
+                        print("Sarvam LID warning:", lid_err)
+                return self.send(result)
             except Exception as err:
                 print("Sarvam STT error:", err)
                 return self.send({"error": "Transcription failed."}, status=502)
@@ -185,15 +198,42 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(history, list):
                     history = []
                 question = question.strip()[:MAX_TEXT_CHARS]
+                reply_lang = lang
+                if d.get("auto_lang") and sarvam.has_key():
+                    try:
+                        lid = sarvam.identify_language(question)
+                        if lid.get("language_code") in LANGS:
+                            reply_lang = lid["language_code"]
+                    except Exception as lid_err:
+                        print("Sarvam LID warning:", lid_err)
                 if not sarvam.has_key():
                     text = game.offline_teammate_reply(level, question)
-                    return self.send({"text": text, "audio": None, "mode": "text"})
+                    return self.send({"text": text, "audio": None, "mode": "text", "lang": reply_lang})
                 try:
-                    answer_text = sarvam.reply(game.SCENARIOS[level], question, LANGS[lang], history=history)
+                    answer_text = sarvam.reply(game.SCENARIOS[level], question, LANGS[reply_lang], history=history)
                 except Exception as err:
                     print("Sarvam reply error:", err)
                     answer_text = game.offline_teammate_reply(level, question)
-                return self.send(voice(answer_text, lang, speaker=speaker, rephrase=False))
+                return self.send(voice(answer_text, reply_lang, speaker=speaker, rephrase=False) | {"lang": reply_lang})
+            if path == "/translate":
+                if not sarvam.has_key():
+                    return self.send({"error": "Translation requires SARVAM_API_KEY."}, status=503)
+                text = d.get("text", "")
+                if not isinstance(text, str) or not text.strip():
+                    raise ValueError("Text cannot be empty")
+                target = _lang_field(d, key="target")
+                source = d.get("source", "auto")
+                if source != "auto" and source not in LANGS:
+                    raise ValueError(f"Unsupported source language: {source!r}")
+                mode = d.get("mode", "code-mixed")
+                if mode not in TRANSLATE_MODES:
+                    raise ValueError(f"Unsupported translate mode: {mode!r}")
+                try:
+                    translated = sarvam.translate(text, target, source_language_code=source, mode=mode)
+                    return self.send({"text": translated, "target": target, "mode": mode})
+                except Exception as err:
+                    print("Sarvam translate error:", err)
+                    return self.send({"error": "Translation failed."}, status=502)
             if path == "/fix":
                 level = _level_field(d)
                 fix = _int_field(d, "fix")

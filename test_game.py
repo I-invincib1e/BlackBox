@@ -101,7 +101,7 @@ class SarvamTest(unittest.TestCase):
                 self.assertEqual(os.environ["FOO"], "existing")
                 self.assertEqual(os.environ["SARVAM_API_KEY"], "from_file")
 
-    def test_speak_uses_language_code_speaker_and_bulbul_v3(self):
+    def test_speak_uses_language_code_speaker_and_bulbul_v4_flash(self):
         captured = []
 
         def fake_urlopen(req, timeout=30):
@@ -117,12 +117,33 @@ class SarvamTest(unittest.TestCase):
         self.assertEqual(out2, "QUJD")
         self.assertEqual(captured[0][0], "https://api.sarvam.ai/text-to-speech")
         self.assertEqual(captured[0][1]["language_code"], "hi-IN")
-        self.assertEqual(captured[0][1]["speaker"], "priya")
-        self.assertEqual(captured[0][1]["pace"], 1.05)
-        self.assertEqual(captured[1][1]["speaker"], "shubh")
+        self.assertEqual(captured[0][1]["speaker"], "priya_hi_recovery")
+        self.assertEqual(captured[0][1]["pace"], 1.06)
+        self.assertEqual(captured[1][1]["speaker"], "ishita_enhi_companion")
         self.assertNotIn("target_language_code", captured[0][1])
-        self.assertEqual(captured[0][1]["model"], "bulbul:v3")
+        self.assertEqual(captured[0][1]["model"], "bulbul:v4-flash")
         self.assertEqual(captured[0][1]["output_audio_codec"], "wav")
+
+    def test_identify_language_and_translate(self):
+        captured = []
+
+        def fake_urlopen(req, timeout=30):
+            captured.append((req.full_url, json.loads(req.data.decode("utf-8"))))
+            if req.full_url.endswith("/text-lid"):
+                return _FakeResponse({"language_code": "hi-IN", "script_code": "Latn"})
+            return _FakeResponse({"translated_text": "Checkout में error आ रहा है।"})
+
+        with mock.patch.dict(os.environ, {"SARVAM_API_KEY": "test-key"}):
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                lid = sarvam.identify_language("checkout me error aa raha hai")
+                tr = sarvam.translate("Checkout is throwing errors", "hi-IN")
+
+        self.assertEqual(lid, {"language_code": "hi-IN", "script_code": "Latn"})
+        self.assertEqual(tr, "Checkout में error आ रहा है।")
+        self.assertEqual(captured[0][0], "https://api.sarvam.ai/text-lid")
+        self.assertEqual(captured[1][0], "https://api.sarvam.ai/translate")
+        self.assertEqual(captured[1][1]["model"], "mayura:v1")
+        self.assertEqual(captured[1][1]["mode"], "code-mixed")
 
     def test_teammate_reply_judge_and_debrief_use_v2_chat_completions(self):
         calls = []
@@ -231,7 +252,7 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(parsed["ok"])
         self.assertFalse(parsed["sarvam"])
         self.assertEqual(len(parsed["languages"]), 11)
-        self.assertIn("priya", parsed["speakers"])
+        self.assertTrue(any(s["id"] == "priya_hi_recovery" for s in parsed["speakers"]))
 
     def test_full_text_mode_flow_and_validation(self):
         with mock.patch.dict(os.environ, {}, clear=True):
@@ -302,7 +323,24 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(ask_data["mode"], "voice")
             self.assertEqual(ask_data["audio"], "QUJD")
             m_reply.assert_called_once()
-            m_speak.assert_called_once_with("Yes, deploy v42 went out at 11:58.", "ta-IN", speaker="kavya")
+            m_speak.assert_called_once_with("Yes, deploy v42 went out at 11:58.", "ta-IN", speaker="kavya_hi_conversational")
+
+            with mock.patch("sarvam.identify_language", return_value={"language_code": "hi-IN", "script_code": "Latn"}):
+                with mock.patch("sarvam.reply", return_value="11:58 par deploy hua tha.") as m_auto_reply:
+                    with mock.patch("sarvam.speak", return_value="QVVESQ=="):
+                        status, body = self._request(
+                            "/ask",
+                            {"level": 0, "question": "deploy kab hua tha?", "lang": "en-IN", "auto_lang": True},
+                        )
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["lang"], "hi-IN")
+            self.assertEqual(m_auto_reply.call_args[0][2], "Hindi")
+
+            with mock.patch("sarvam.translate", return_value="Logs में timeout दिख रहा है") as m_tr:
+                status, body = self._request("/translate", {"text": "Timeout in logs", "target": "hi-IN"})
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["text"], "Logs में timeout दिख रहा है")
+            m_tr.assert_called_once_with("Timeout in logs", "hi-IN", source_language_code="auto", mode="code-mixed")
 
             with mock.patch("sarvam.debrief", return_value="Clean 5/5 shift!") as m_deb:
                 with mock.patch("sarvam.speak", return_value="QVVESQ=="):
@@ -348,13 +386,17 @@ class ServerTest(unittest.TestCase):
             )
 
             with mock.patch("sarvam.transcribe", return_value="empty cart") as m_stt_auto:
-                req = urllib.request.Request(
-                    f"http://127.0.0.1:{self.port}/transcribe?lang=unknown&level=0",
-                    data=b"webm-bytes",
-                    headers={"Content-Type": "audio/webm"},
-                )
-                with urllib.request.urlopen(req, timeout=5) as res:
-                    self.assertEqual(res.status, 200)
+                with mock.patch("sarvam.identify_language", return_value={"language_code": "hi-IN", "script_code": "Latn"}):
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{self.port}/transcribe?lang=unknown&level=0",
+                        data=b"webm-bytes",
+                        headers={"Content-Type": "audio/webm"},
+                    )
+                    with urllib.request.urlopen(req, timeout=5) as res:
+                        self.assertEqual(res.status, 200)
+                        stt_auto_json = json.loads(res.read())
+                        self.assertEqual(stt_auto_json["detected_lang"], "hi-IN")
+                        self.assertEqual(stt_auto_json["detected_name"], "Hindi")
             m_stt_auto.assert_called_once_with(
                 b"webm-bytes",
                 mime_type="audio/webm",

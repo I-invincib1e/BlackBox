@@ -406,14 +406,14 @@
       <label class="select-wrap">
         <span>Caller</span>
         <select id="speaker" aria-label="Teammate voice">
-          <option value="priya">Priya</option>
-          <option value="shubh">Shubh</option>
-          <option value="kavya">Kavya</option>
-          <option value="rahul">Rahul</option>
+          <option value="ishita_enhi_companion">Ishita (Bilingual)</option>
+          <option value="shubh_enhi_companion">Shubh (Bilingual)</option>
+          <option value="priya_hi_recovery">Priya (Incident Desk)</option>
+          <option value="rohan_en_recovery">Rohan (Incident Desk)</option>
         </select>
       </label>
-      <label class="select-wrap pill" title="Auto-detect spoken language with Saaras v4">
-        <input type="checkbox" id="autoMic" style="margin:0">
+      <label class="select-wrap pill" title="Auto-detect spoken language with Saaras v4 + Text LID">
+        <input type="checkbox" id="autoMic" checked style="margin:0">
         <span>Auto-Mic</span>
       </label>
     </div>
@@ -424,8 +424,8 @@
     <h1>Production is burning. Your teammate is on the line.</h1>
     <p>Inspect live telemetry, question your on-call teammate in 11 Indian languages or English, ship the right fix, and prove you understand the root cause.</p>
     <div class="pager-specs">
-      <div class="spec"><b>11 Indian Languages</b><span>Bulbul v3 TTS + Saaras v4 STT</span></div>
-      <div class="spec"><b>Two-Way Bridge</b><span>Interrogate live logs &amp; metrics</span></div>
+      <div class="spec"><b>11 Indian Languages</b><span>Bulbul v4 Flash + Saaras v4</span></div>
+      <div class="spec"><b>Auto-Detect + Mayura</b><span>Text LID &amp; code-mixed translate</span></div>
       <div class="spec"><b>AI Root-Cause Judge</b><span>Sarvam 105B grades why it broke</span></div>
     </div>
     <button id="start" class="primary" type="button">Answer Incoming Call</button>
@@ -452,10 +452,13 @@
           </div>
         </div>
         <div class="card-body">
-          <div class="tabs">
-            <button type="button" data-k="logs" aria-pressed="false">Logs</button>
-            <button type="button" data-k="metrics" aria-pressed="false">Metrics</button>
-            <button type="button" data-k="code" aria-pressed="false">Code</button>
+          <div class="tabs" style="justify-content:space-between;align-items:center">
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" data-k="logs" aria-pressed="false">Logs</button>
+              <button type="button" data-k="metrics" aria-pressed="false">Metrics</button>
+              <button type="button" data-k="code" aria-pressed="false">Code</button>
+            </div>
+            <button type="button" id="translateBtn" aria-pressed="false" title="Code-mixed translation via Mayura v1">Translate → Hindi</button>
           </div>
           <div id="out" class="terminal" aria-live="polite">
             <div class="term-placeholder">Select Logs, Metrics, or Code to inspect production telemetry.</div>
@@ -535,6 +538,7 @@ const SCENARIO_IDS = ["pool", "slow", "cache", "retry", "oom"];
 
 let level = 0, total = 5, hints = 0, hintsLeft = 0, totalHints = 0, wrong = 0, incidentWrong = 0, score = 0;
 let selectedFix = 0, seen = new Set(), history = [];
+let currentKind = "", currentText = "", translatedText = "", showingTranslation = false, currentCallText = "";
 let busy = false, shiftStart = 0, clockTimer = null;
 let activeAudio = null, lastAudio = null, debriefAudio = null;
 let recorder = null, recordTimer = null, recordTarget = null;
@@ -572,8 +576,28 @@ function stopClock() {
 }
 
 function speakerName() {
-  const s = $("speaker").value || "priya";
+  const s = ($("speaker").value || "ishita_enhi_companion").split("_")[0];
   return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function translateTarget() {
+  const v = $("lang").value || "en-IN";
+  return v === "en-IN" ? "hi-IN" : v;
+}
+
+function updateTranslateBtn() {
+  const btn = $("translateBtn");
+  if (!btn) return;
+  if (showingTranslation) {
+    btn.textContent = "Show Original";
+    btn.setAttribute("aria-pressed", "true");
+    return;
+  }
+  const target = translateTarget();
+  const opt = [...$("lang").options].find(o => o.value === target);
+  const label = opt ? opt.textContent.split(" ")[0] : target;
+  btn.textContent = `Translate → ${label}`;
+  btn.setAttribute("aria-pressed", "false");
 }
 
 function setResult(text, kind = "") {
@@ -724,10 +748,15 @@ async function checkHealth() {
     if (Array.isArray(data.speakers)) {
       const current = $("speaker").value;
       $("speaker").replaceChildren(
-        ...data.speakers.map(s => new Option(s.charAt(0).toUpperCase() + s.slice(1), s))
+        ...data.speakers.map(s => {
+          const id = typeof s === "string" ? s : s.id;
+          const label = typeof s === "string" ? s : s.label;
+          return new Option(label, id);
+        })
       );
-      if (data.speakers.includes(current)) $("speaker").value = current;
+      if (data.speakers.some(s => (typeof s === "string" ? s : s.id) === current)) $("speaker").value = current;
     }
+    updateTranslateBtn();
     const pill = $("modePill");
     if (data.sarvam) {
       pill.textContent = "Sarvam Voice + LLM Active";
@@ -754,6 +783,10 @@ async function loadIncident() {
     hintsLeft = s.hints_left;
     seen.clear();
     history = [];
+    currentKind = "";
+    currentText = "";
+    translatedText = "";
+    showingTranslation = false;
     lastAudio = null;
     $("replay").hidden = true;
     $("pager").hidden = true;
@@ -769,9 +802,11 @@ async function loadIncident() {
     ph.className = "term-placeholder";
     ph.textContent = "Select Logs, Metrics, or Code to inspect production telemetry.";
     $("out").replaceChildren(ph);
+    currentCallText = s.text || "";
     renderFixes(s.fixes);
     updateHud();
     updateHintControls();
+    updateTranslateBtn();
     addMessage("teammate", `${speakerName()} · Incoming Call`, s.text, s.audio);
     history.push({ role: "assistant", content: s.text });
   } catch (err) {
@@ -829,6 +864,11 @@ document.querySelectorAll("[data-k]").forEach(btn => {
     seen.add(kind);
     try {
       const r = await post("/evidence", { level, kind });
+      currentKind = kind;
+      currentText = r.text;
+      translatedText = "";
+      showingTranslation = false;
+      updateTranslateBtn();
       renderEvidence(r.text, kind);
     } catch (err) {
       setResult(err.message, "err");
@@ -836,7 +876,41 @@ document.querySelectorAll("[data-k]").forEach(btn => {
   };
 });
 
-async function askTeammate(question) {
+$("translateBtn").onclick = async () => {
+  if (showingTranslation) {
+    showingTranslation = false;
+    updateTranslateBtn();
+    if (currentText) {
+      renderEvidence(currentText, currentKind);
+    } else {
+      const ph = document.createElement("div");
+      ph.className = "term-placeholder";
+      ph.textContent = "Select Logs, Metrics, or Code to inspect production telemetry.";
+      $("out").replaceChildren(ph);
+    }
+    return;
+  }
+  const sourceText = currentText || currentCallText;
+  if (!sourceText) return;
+  const btn = $("translateBtn");
+  btn.disabled = true;
+  btn.textContent = "Translating...";
+  try {
+    if (!translatedText) {
+      const r = await post("/translate", { text: sourceText, target: translateTarget(), mode: "code-mixed" });
+      translatedText = r.text;
+    }
+    showingTranslation = true;
+    renderEvidence(translatedText, currentKind || "logs");
+  } catch (err) {
+    setResult(err.message || "Translation unavailable.", "err");
+  } finally {
+    btn.disabled = false;
+    updateTranslateBtn();
+  }
+};
+
+async function askTeammate(question, overrideLang = null) {
   const q = question.trim();
   if (!q || busy) return;
   addMessage("you", "You", q);
@@ -846,12 +920,14 @@ async function askTeammate(question) {
     const r = await post("/ask", {
       level,
       question: q,
-      lang: $("lang").value,
+      lang: overrideLang || $("lang").value,
+      auto_lang: !overrideLang && $("autoMic").checked,
       speaker: $("speaker").value,
       history,
     });
     history.push({ role: "user", content: q }, { role: "assistant", content: r.text });
-    addMessage("teammate", speakerName(), r.text, r.audio);
+    const badge = r.lang && r.lang !== $("lang").value ? `${speakerName()} · ${r.lang}` : speakerName();
+    addMessage("teammate", badge, r.text, r.audio);
   } catch (err) {
     setResult(err.message || "Teammate unreachable.", "err");
   } finally {
@@ -981,11 +1057,11 @@ async function toggleMic(target) {
         } else if (recordTarget === "ask") {
           $("askInput").value = r.text;
           resetRecLabels();
-          await askTeammate(r.text);
+          await askTeammate(r.text, r.detected_lang || null);
           return;
         } else {
           $("reason").value = r.text;
-          setResult("");
+          setResult(r.detected_name ? `Detected ${r.detected_name} speech.` : "");
         }
       } catch {
         setResult("Transcription failed. Type instead.", "err");
@@ -1034,7 +1110,15 @@ $("restart").onclick = () => {
   loadIncident();
 };
 
-$("lang").onchange = () => { if (!$("game").hidden) updateHud(); };
+$("lang").onchange = () => {
+  translatedText = "";
+  showingTranslation = false;
+  updateTranslateBtn();
+  if (!$("game").hidden) {
+    updateHud();
+    if (currentText) renderEvidence(currentText, currentKind);
+  }
+};
 $("speaker").onchange = () => { if (!$("game").hidden) updateHud(); };
 checkHealth();
 </script>
