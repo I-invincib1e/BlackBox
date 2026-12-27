@@ -1,18 +1,116 @@
 [
- {"id":"pool","title":"Checkout is failing","call":"Hey, checkout is throwing errors for every customer. I need you on this now.",
-  "evidence":{
-   "logs":"12:01 ERROR /checkout TimeoutError: no free DB connection (pool 10/10)\n12:01 ERROR /checkout TimeoutError: no free DB connection (pool 10/10)\n11:58 INFO deploy v42 finished",
-   "metrics":"CPU 22%  |  memory 41%  |  DB connections 10/10, never drops",
-   "code":"def checkout(cart):\n    conn = pool.get()\n    total = price(conn, cart)\n    if total == 0:\n        return 'empty'\n    save(conn, cart, total)\n    pool.put(conn)"},
-  "fixes":["Restart the server","Always return the connection (try/finally)","Add more CPU","Raise the pool size to 100"],"answer":1,
-  "hints":["Look at whether the connection count ever goes down.","Trace what happens to the connection when the cart is empty."],
-  "keywords":["connection","return","leak","finally","pool"]},
- {"id":"slow","title":"It is down again","call":"Same error is back after your fix. This time you are on your own.",
-  "evidence":{
-   "logs":"14:10 WARN query took 9.8s: SELECT * FROM orders WHERE email = ?\n14:10 ERROR /checkout TimeoutError: no free DB connection (pool 10/10)",
-   "metrics":"CPU 35%  |  DB connections 10/10, each held about 10s  |  orders table: 4,000,000 rows",
-   "code":"def history(email):\n    with pool.connection() as conn:\n        return conn.execute('SELECT * FROM orders WHERE email = ?', [email])\n\n# indexes on orders: id"},
-  "fixes":["Add an index on orders.email","Raise the pool size to 100","Restart the database","Remove the error log"],"answer":0,
-  "hints":[],
-  "keywords":["index","slow","email","scan","held"]}
+  {
+    "id": "pool",
+    "severity": "SEV-1",
+    "service": "checkout-api",
+    "title": "Checkout is failing",
+    "call": "Hey, checkout is throwing errors for every customer. I need you on this now.",
+    "evidence": {
+      "logs": "11:58:04 INFO  deploy v42 finished (commit 8f31c2a)\n12:01:11 ERROR /checkout TimeoutError: no free DB connection (pool 10/10)\n12:01:13 ERROR /checkout TimeoutError: no free DB connection (pool 10/10)\n12:01:19 WARN  healthcheck /ready slow (2140ms)",
+      "metrics": "CPU: 22%  |  Memory: 41%  |  DB Pool: 10/10 active (never drops)  |  Empty carts: 18%",
+      "code": "def checkout(cart):\n    conn = pool.get()\n    total = price(conn, cart)\n    if total == 0:\n        return 'empty'\n    save(conn, cart, total)\n    pool.put(conn)"
+    },
+    "fixes": [
+      "Restart the server",
+      "Always return the connection (try/finally)",
+      "Add more CPU",
+      "Raise the pool size to 100"
+    ],
+    "answer": 1,
+    "hints": [
+      "Look at whether the connection count ever goes down.",
+      "Trace what happens to the connection when the cart is empty."
+    ],
+    "keywords": ["connection", "return", "leak", "finally", "pool"]
+  },
+  {
+    "id": "slow",
+    "severity": "SEV-1",
+    "service": "orders-db",
+    "title": "It is down again",
+    "call": "Same DB timeout is back right after your fix. Check what is holding connections now.",
+    "evidence": {
+      "logs": "14:09:51 WARN  query took 9.82s: SELECT * FROM orders WHERE email = ?\n14:10:02 ERROR /checkout TimeoutError: no free DB connection (pool 10/10)\n14:10:05 WARN  /history latency p99=10.4s",
+      "metrics": "CPU: 35%  |  DB Pool: 10/10 (each held ~10s)  |  orders table: 4,000,000 rows",
+      "code": "def history(email):\n    with pool.connection() as conn:\n        return conn.execute(\n            'SELECT * FROM orders WHERE email = ?', [email]\n        )\n\n# indexes on orders: id"
+    },
+    "fixes": [
+      "Add an index on orders.email",
+      "Raise the pool size to 100",
+      "Restart the database",
+      "Remove the error log"
+    ],
+    "answer": 0,
+    "hints": [
+      "Look at the query execution time versus the indexes listed on the orders table."
+    ],
+    "keywords": ["index", "slow", "email", "scan", "held"]
+  },
+  {
+    "id": "cache",
+    "severity": "SEV-0",
+    "service": "auth-edge",
+    "title": "Wrong user data on /me",
+    "call": "Urgent! Customers say they are seeing someone else's name and address on their profile page.",
+    "evidence": {
+      "logs": "15:02:01 INFO  GET /me user=4819 cache=MISS -> SET key=profile\n15:02:04 INFO  GET /me user=9024 cache=HIT key=profile (served user=4819)\n15:03:12 WARN  support tickets spiking: wrong account shown on /me",
+      "metrics": "Cache hit rate: 99.4%  |  Total Redis keys: 1  |  API latency: 4ms",
+      "code": "def get_profile(req):\n    cached = cache.get('profile')\n    if cached:\n        return cached\n    data = db.fetch_user(req.user_id)\n    cache.set('profile', data, ttl=300)\n    return data"
+    },
+    "fixes": [
+      "Lower cache TTL to 30 seconds",
+      "Include req.user_id in the cache key",
+      "Upgrade Redis memory to 16 GB",
+      "Switch /me from GET to POST"
+    ],
+    "answer": 1,
+    "hints": [
+      "Look at how many keys exist in Redis and what key name get_profile passes to cache.get."
+    ],
+    "keywords": ["key", "user_id", "shared", "user", "overwrite"]
+  },
+  {
+    "id": "retry",
+    "severity": "SEV-1",
+    "service": "payments-worker",
+    "title": "Payment gateway meltdown",
+    "call": "Payments are failing and the gateway team says we are flooding them, even though user traffic is normal.",
+    "evidence": {
+      "logs": "16:14:02 WARN  POST /charge gateway_timeout (2.0s) user=771 attempt=1\n16:14:29 WARN  POST /charge gateway_timeout (2.0s) user=771 attempt=14\n16:14:31 ERROR HTTP 429 Too Many Requests from payment-gateway",
+      "metrics": "Inbound checkout: 20 req/s  |  Outbound gateway calls: 640 req/s  |  Error rate: 88%",
+      "code": "def charge(order):\n    while True:\n        res = gateway.post('/charge', json=order, timeout=2)\n        if res.ok:\n            return res"
+    },
+    "fixes": [
+      "Add a retry cap and exponential backoff",
+      "Increase the HTTP timeout to 60 seconds",
+      "Restart the payment worker pods",
+      "Disable TLS verification on gateway.post"
+    ],
+    "answer": 0,
+    "hints": [
+      "Compare inbound checkout traffic with outbound gateway calls and look at the loop condition."
+    ],
+    "keywords": ["loop", "while", "backoff", "cap", "flood", "retry", "limit"]
+  },
+  {
+    "id": "oom",
+    "severity": "SEV-1",
+    "service": "api-gateway",
+    "title": "Workers keep crashing",
+    "call": "Final alert — API workers are crashing with exit code 137 every few minutes. No hints this time, you are on your own.",
+    "evidence": {
+      "logs": "18:05:00 INFO  worker booted (RSS 95 MB)\n18:19:44 WARN  process memory 1.85 GB / 2.0 GB limit\n18:21:03 ERROR Process killed (OOMKilled, exit code 137)",
+      "metrics": "Heap climbs linearly at +90 MB/min, never drops  |  CPU: 18%  |  Requests: 120 req/s",
+      "code": "AUDIT_BUFFER = []\n\ndef handle_request(req):\n    AUDIT_BUFFER.append({'path': req.path, 'body': req.raw_bytes})\n    return route(req)"
+    },
+    "fixes": [
+      "Double the container CPU allocation",
+      "Stream audit logs out or bound and flush the buffer",
+      "Add an index on req.path",
+      "Auto-restart workers every 10 minutes"
+    ],
+    "answer": 1,
+    "hints": [],
+    "keywords": ["buffer", "memory", "oom", "unbounded", "flush", "append", "grow"]
+  }
 ]

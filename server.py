@@ -9,9 +9,21 @@ import game
 import sarvam
 
 PAGE = Path(__file__).parent / "static" / "index.html"
-LANGS = {"en-IN": "English", "hi-IN": "Hindi"}
+LANGS = {
+    "en-IN": "English",
+    "hi-IN": "Hindi",
+    "bn-IN": "Bengali",
+    "ta-IN": "Tamil",
+    "te-IN": "Telugu",
+    "kn-IN": "Kannada",
+    "ml-IN": "Malayalam",
+    "mr-IN": "Marathi",
+    "gu-IN": "Gujarati",
+    "pa-IN": "Punjabi",
+    "od-IN": "Odia",
+}
 MAX_AUDIO_BYTES = 3_000_000
-MAX_REASON_CHARS = 2_000
+MAX_TEXT_CHARS = 2_000
 
 
 def _int_field(data, key):
@@ -37,18 +49,28 @@ def _lang_field(data, required=True):
     return lang
 
 
-def voice(line, code):
-    """Rephrase and synthesize speech via Sarvam, falling back cleanly to text."""
+def _speaker_field(data):
+    speaker = data.get("speaker")
+    if speaker is None:
+        return "priya"
+    if speaker not in sarvam.SPEAKERS:
+        raise ValueError(f"Unsupported speaker: {speaker!r}")
+    return speaker
+
+
+def voice(line, code, speaker="priya", rephrase=True):
+    """Optionally rephrase and synthesize speech via Sarvam, falling back cleanly to text."""
     if not sarvam.has_key():
         return {"text": line, "audio": None, "mode": "text"}
     said = line
-    try:
-        said = sarvam.teammate(line, LANGS[code])
-    except Exception as err:
-        print("Sarvam chat error:", err)
+    if rephrase:
+        try:
+            said = sarvam.teammate(line, LANGS[code])
+        except Exception as err:
+            print("Sarvam chat error:", err)
     audio = None
     try:
-        audio = sarvam.speak(said, code)
+        audio = sarvam.speak(said, code, speaker=speaker)
     except Exception as err:
         print("Sarvam TTS error:", err)
     return {"text": said, "audio": audio, "mode": "voice" if audio else "text"}
@@ -75,7 +97,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             self.send(PAGE.read_bytes(), "text/html; charset=utf-8")
         elif path == "/health":
-            self.send({"ok": True, "sarvam": sarvam.has_key()})
+            self.send(
+                {
+                    "ok": True,
+                    "sarvam": sarvam.has_key(),
+                    "languages": [{"code": k, "name": v} for k, v in LANGS.items()],
+                    "speakers": list(sarvam.SPEAKERS),
+                }
+            )
         elif path == "/favicon.ico":
             self.send(b"", "image/x-icon", status=204)
         else:
@@ -101,9 +130,10 @@ class Handler(BaseHTTPRequestHandler):
             lang = qs.get("lang", ["unknown"])[0]
             if lang not in LANGS:
                 lang = "unknown"
+            mode = "transcribe" if lang == "en-IN" else "codemix"
             mime = self.headers.get("Content-Type", "audio/webm")
             try:
-                transcript = sarvam.transcribe(raw, mime_type=mime, language_code=lang, mode="codemix")
+                transcript = sarvam.transcribe(raw, mime_type=mime, language_code=lang, mode=mode)
                 return self.send({"text": transcript})
             except Exception as err:
                 print("Sarvam STT error:", err)
@@ -116,8 +146,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/start":
                 level = _level_field(d)
                 lang = _lang_field(d)
+                speaker = _speaker_field(d)
                 s = game.public(level)
-                return self.send(s | voice(s["call"], lang) | {"sarvam": sarvam.has_key()})
+                return self.send(s | voice(s["call"], lang, speaker=speaker) | {"sarvam": sarvam.has_key()})
             if path == "/evidence":
                 level = _level_field(d)
                 kind = d.get("kind")
@@ -128,9 +159,30 @@ class Handler(BaseHTTPRequestHandler):
                 if used < 0:
                     raise ValueError("Invalid used count")
                 lang = _lang_field(d)
+                speaker = _speaker_field(d)
                 tip = game.hint(level, used)
-                payload = voice(tip or "No help this time. You've got this.", lang)
+                payload = voice(tip or "No help this time. You've got this.", lang, speaker=speaker)
                 return self.send(payload | {"hints_left": game.hints_remaining(level, used + 1)})
+            if path == "/ask":
+                level = _level_field(d)
+                lang = _lang_field(d, required=False)
+                speaker = _speaker_field(d)
+                question = d.get("question", "")
+                if not isinstance(question, str) or not question.strip():
+                    raise ValueError("Question cannot be empty")
+                history = d.get("history", [])
+                if not isinstance(history, list):
+                    history = []
+                question = question.strip()[:MAX_TEXT_CHARS]
+                if not sarvam.has_key():
+                    text = game.offline_teammate_reply(level, question)
+                    return self.send({"text": text, "audio": None, "mode": "text"})
+                try:
+                    answer_text = sarvam.reply(game.SCENARIOS[level], question, LANGS[lang], history=history)
+                except Exception as err:
+                    print("Sarvam reply error:", err)
+                    answer_text = game.offline_teammate_reply(level, question)
+                return self.send(voice(answer_text, lang, speaker=speaker, rephrase=False))
             if path == "/fix":
                 level = _level_field(d)
                 fix = _int_field(d, "fix")
@@ -139,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
                 reason = d.get("reason", "")
                 if not isinstance(reason, str):
                     raise ValueError("Invalid reason")
-                reason = reason[:MAX_REASON_CHARS]
+                reason = reason[:MAX_TEXT_CHARS]
                 lang = _lang_field(d, required=False)
                 judge_fn = (
                     (lambda s, fix_text, text: sarvam.judge(s, fix_text, text, LANGS[lang]))
@@ -147,6 +199,20 @@ class Handler(BaseHTTPRequestHandler):
                     else None
                 )
                 return self.send(game.check(level, fix, reason, judge=judge_fn))
+            if path == "/debrief":
+                lang = _lang_field(d, required=False)
+                speaker = _speaker_field(d)
+                stats = d.get("stats", {})
+                if not isinstance(stats, dict):
+                    raise ValueError("Invalid stats")
+                if not sarvam.has_key():
+                    return self.send({"text": game.offline_debrief(stats), "audio": None, "mode": "text"})
+                try:
+                    summary = sarvam.debrief(stats, LANGS[lang])
+                except Exception as err:
+                    print("Sarvam debrief error:", err)
+                    summary = game.offline_debrief(stats)
+                return self.send(voice(summary, lang, speaker=speaker, rephrase=False))
             self.send({"error": "not found"}, status=404)
         except (ValueError, KeyError, IndexError, json.JSONDecodeError) as err:
             print("Bad request:", err)

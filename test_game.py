@@ -29,15 +29,31 @@ class _FakeResponse:
 
 class GameTest(unittest.TestCase):
     def test_answers_are_hidden(self):
-        self.assertNotIn("answer", game.public(0))
-        self.assertNotIn("keywords", game.public(0))
+        pub = game.public(0)
+        self.assertNotIn("answer", pub)
+        self.assertNotIn("keywords", pub)
+        self.assertIn("severity", pub)
+        self.assertIn("service", pub)
 
     def test_needs_fix_and_reason(self):
         self.assertFalse(game.check(0, 1, "no idea")["solved"])
         self.assertTrue(game.check(0, 1, "the connection is never returned")["solved"])
 
     def test_no_hints_on_last_level(self):
-        self.assertIsNone(game.hint(1, 0))
+        last = len(game.SCENARIOS) - 1
+        self.assertIsNone(game.hint(last, 0))
+
+    def test_all_scenarios_valid_and_solvable(self):
+        self.assertEqual(len(game.SCENARIOS), 5)
+        for idx, s in enumerate(game.SCENARIOS):
+            pub = game.public(idx)
+            self.assertNotIn("answer", pub)
+            self.assertNotIn("keywords", pub)
+            self.assertEqual(set(s["evidence"].keys()), set(game.EVIDENCE_KINDS))
+            self.assertTrue(0 <= s["answer"] < len(s["fixes"]))
+            self.assertTrue(s["keywords"])
+            res = game.check(idx, s["answer"], " ".join(s["keywords"]))
+            self.assertTrue(res["solved"], f"Scenario {s['id']} should solve with keywords")
 
     def test_wrong_fix_skips_judge(self):
         called = False
@@ -81,47 +97,67 @@ class SarvamTest(unittest.TestCase):
                 self.assertEqual(os.environ["FOO"], "existing")
                 self.assertEqual(os.environ["SARVAM_API_KEY"], "from_file")
 
-    def test_speak_uses_language_code_and_bulbul_v3(self):
-        captured = {}
+    def test_speak_uses_language_code_speaker_and_bulbul_v3(self):
+        captured = []
 
         def fake_urlopen(req, timeout=30):
-            captured["url"] = req.full_url
-            captured["body"] = json.loads(req.data.decode("utf-8"))
+            captured.append((req.full_url, json.loads(req.data.decode("utf-8"))))
             return _FakeResponse({"audios": ["QUJD"]})
 
         with mock.patch.dict(os.environ, {"SARVAM_API_KEY": "test-key"}):
             with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
-                out = sarvam.speak("Server is down", "hi-IN")
+                out1 = sarvam.speak("Server is down", "hi-IN", speaker="priya")
+                out2 = sarvam.speak("Server is down", "ta-IN", speaker="unknown_voice")
 
-        self.assertEqual(out, "QUJD")
-        self.assertEqual(captured["url"], "https://api.sarvam.ai/text-to-speech")
-        self.assertEqual(captured["body"]["language_code"], "hi-IN")
-        self.assertNotIn("target_language_code", captured["body"])
-        self.assertEqual(captured["body"]["model"], "bulbul:v3")
-        self.assertEqual(captured["body"]["output_audio_codec"], "wav")
+        self.assertEqual(out1, "QUJD")
+        self.assertEqual(out2, "QUJD")
+        self.assertEqual(captured[0][0], "https://api.sarvam.ai/text-to-speech")
+        self.assertEqual(captured[0][1]["language_code"], "hi-IN")
+        self.assertEqual(captured[0][1]["speaker"], "priya")
+        self.assertEqual(captured[1][1]["speaker"], "shubh")
+        self.assertNotIn("target_language_code", captured[0][1])
+        self.assertEqual(captured[0][1]["model"], "bulbul:v3")
+        self.assertEqual(captured[0][1]["output_audio_codec"], "wav")
 
-    def test_teammate_and_judge_use_v2_chat_completions(self):
+    def test_teammate_reply_judge_and_debrief_use_v2_chat_completions(self):
         calls = []
 
         def fake_urlopen(req, timeout=30):
             calls.append((req.full_url, json.loads(req.data.decode("utf-8"))))
-            if len(calls) == 1:
+            idx = len(calls)
+            if idx == 1:
                 return _FakeResponse({"choices": [{"message": {"content": "Fix checkout fast!"}}]})
-            return _FakeResponse(
-                {"choices": [{"message": {"content": '```json\n{"explained": true, "feedback": "Spot on."}\n```'}}]}
-            )
+            if idx == 2:
+                return _FakeResponse({"choices": [{"message": {"content": "Deploy v42 finished at 11:58."}}]})
+            if idx == 3:
+                return _FakeResponse(
+                    {"choices": [{"message": {"content": '```json\n{"explained": true, "feedback": "Spot on."}\n```'}}]}
+                )
+            return _FakeResponse({"choices": [{"message": {"content": "Strong shift with clean root causes."}}]})
 
         with mock.patch.dict(os.environ, {"SARVAM_API_KEY": "test-key"}):
             with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
                 line = sarvam.teammate("Checkout broken", "English")
+                ans = sarvam.reply(
+                    game.SCENARIOS[0],
+                    "When did deploy finish?",
+                    "English",
+                    history=[{"role": "assistant", "content": "Checkout failing!"}],
+                )
                 verdict = sarvam.judge(game.SCENARIOS[0], "try/finally", "returns early on empty cart")
+                postmortem = sarvam.debrief({"solved": 5, "total": 5, "elapsed_s": 90, "hints": 0, "wrong": 0, "score": 5000})
 
         self.assertEqual(line, "Fix checkout fast!")
-        self.assertEqual(calls[0][0], "https://api.sarvam.ai/v2/chat/completions")
-        self.assertEqual(calls[0][1]["model"], "sarvam-105b-conversations")
+        self.assertEqual(ans, "Deploy v42 finished at 11:58.")
         self.assertTrue(verdict["explained"])
         self.assertEqual(verdict["feedback"], "Spot on.")
-        self.assertEqual(calls[1][1]["response_format"], {"type": "json_object"})
+        self.assertEqual(postmortem, "Strong shift with clean root causes.")
+        for url, payload in calls:
+            self.assertEqual(url, "https://api.sarvam.ai/v2/chat/completions")
+            self.assertEqual(payload["model"], "sarvam-105b-conversations")
+        self.assertEqual(calls[1][1]["messages"][1]["content"], "Checkout failing!")
+        self.assertIn("<player_question>", calls[1][1]["messages"][-1]["content"])
+        self.assertEqual(calls[2][1]["response_format"], {"type": "json_object"})
 
     def test_transcribe_uses_saaras_v4_and_mime_mapping(self):
         captured = {}
@@ -179,14 +215,19 @@ class ServerTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=True):
             status, body = self._request("/health")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body), {"ok": True, "sarvam": False})
+        parsed = json.loads(body)
+        self.assertTrue(parsed["ok"])
+        self.assertFalse(parsed["sarvam"])
+        self.assertEqual(len(parsed["languages"]), 11)
+        self.assertIn("priya", parsed["speakers"])
 
     def test_full_text_mode_flow_and_validation(self):
         with mock.patch.dict(os.environ, {}, clear=True):
-            status, body = self._request("/start", {"level": 0, "lang": "en-IN"})
+            status, body = self._request("/start", {"level": 0, "lang": "ta-IN", "speaker": "kavya"})
             self.assertEqual(status, 200)
             data = json.loads(body)
             self.assertEqual(data["mode"], "text")
+            self.assertEqual(data["total"], 5)
             self.assertNotIn("answer", data)
 
             status, body = self._request("/evidence", {"level": 0, "kind": "logs"})
@@ -194,6 +235,13 @@ class ServerTest(unittest.TestCase):
             self.assertIn("TimeoutError", json.loads(body)["text"])
 
             status, _ = self._request("/evidence", {"level": 0, "kind": "bad"})
+            self.assertEqual(status, 400)
+
+            status, body = self._request("/ask", {"level": 0, "question": "When was the last deploy?"})
+            self.assertEqual(status, 200)
+            self.assertIn("deploy v42", json.loads(body)["text"])
+
+            status, _ = self._request("/ask", {"level": 0, "question": "   "})
             self.assertEqual(status, 400)
 
             status, body = self._request("/hint", {"level": 0, "used": 0, "lang": "en-IN"})
@@ -204,9 +252,9 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertTrue(json.loads(body)["solved"])
 
-            status, body = self._request("/fix", {"level": 1, "fix": 0, "reason": "missing index on orders email"})
+            status, body = self._request("/debrief", {"stats": {"solved": 5, "total": 5, "elapsed_s": 42, "hints": 1, "wrong": 0}})
             self.assertEqual(status, 200)
-            self.assertTrue(json.loads(body)["solved"])
+            self.assertIn("5/5", json.loads(body)["text"])
 
             status, _ = self._request("/start", {"level": True, "lang": "en-IN"})
             self.assertEqual(status, 400)
@@ -231,6 +279,29 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(parsed["feedback"], "Clear cause.")
             m_judge.assert_called_once()
 
+            with mock.patch("sarvam.reply", return_value="Yes, deploy v42 went out at 11:58.") as m_reply:
+                with mock.patch("sarvam.speak", return_value="QUJD") as m_speak:
+                    status, body = self._request(
+                        "/ask",
+                        {"level": 0, "question": "Any recent deploy?", "lang": "ta-IN", "speaker": "kavya"},
+                    )
+            self.assertEqual(status, 200)
+            ask_data = json.loads(body)
+            self.assertEqual(ask_data["mode"], "voice")
+            self.assertEqual(ask_data["audio"], "QUJD")
+            m_reply.assert_called_once()
+            m_speak.assert_called_once_with("Yes, deploy v42 went out at 11:58.", "ta-IN", speaker="kavya")
+
+            with mock.patch("sarvam.debrief", return_value="Clean 5/5 shift!") as m_deb:
+                with mock.patch("sarvam.speak", return_value="QVVESQ=="):
+                    status, body = self._request(
+                        "/debrief",
+                        {"lang": "en-IN", "speaker": "rahul", "stats": {"solved": 5, "total": 5, "elapsed_s": 80, "hints": 0, "wrong": 0, "score": 5000}},
+                    )
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["text"], "Clean 5/5 shift!")
+            m_deb.assert_called_once()
+
             with mock.patch("sarvam.transcribe", return_value="index missing on email") as m_stt:
                 req = urllib.request.Request(
                     f"http://127.0.0.1:{self.port}/transcribe?lang=hi-IN",
@@ -245,6 +316,21 @@ class ServerTest(unittest.TestCase):
                 mime_type="audio/webm;codecs=opus",
                 language_code="hi-IN",
                 mode="codemix",
+            )
+
+            with mock.patch("sarvam.transcribe", return_value="missing index") as m_stt_en:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{self.port}/transcribe?lang=en-IN",
+                    data=b"webm-bytes",
+                    headers={"Content-Type": "audio/webm"},
+                )
+                with urllib.request.urlopen(req, timeout=5) as res:
+                    self.assertEqual(res.status, 200)
+            m_stt_en.assert_called_once_with(
+                b"webm-bytes",
+                mime_type="audio/webm",
+                language_code="en-IN",
+                mode="transcribe",
             )
 
 

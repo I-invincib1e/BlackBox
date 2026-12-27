@@ -3,179 +3,537 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BlackBox — Incident Response</title>
+<title>BlackBox — Live Incident Bridge</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
   :root {
-    --bg: #e9eef3;
-    --ink: #14263d;
-    --muted: #4b5d73;
-    --card: #ffffff;
-    --red: #d7372f;
-    --ok: #1b6b43;
-    --warn: #9a5b00;
+    --bg: #0b0f14;
+    --panel: #121821;
+    --panel-2: #18212e;
+    --border: #263244;
+    --ink: #e8eef5;
+    --muted: #8ea0b5;
+    --red: #ff4d42;
+    --amber: #f5a623;
+    --green: #22c55e;
+    --blue: #4ea1ff;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: "Space Grotesk", system-ui, -apple-system, Segoe UI, sans-serif;
   }
   * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
   body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--ink);
-    font: 16px/1.5 system-ui, -apple-system, Segoe UI, sans-serif;
+    background-image:
+      radial-gradient(circle at 12% 0%, rgba(255, 77, 66, 0.08), transparent 38%),
+      radial-gradient(circle at 88% 12%, rgba(78, 161, 255, 0.08), transparent 42%);
   }
-  main {
-    max-width: 680px;
-    margin: 0 auto;
-    padding: 20px 16px 40px;
-  }
-  header {
+  .shell { max-width: 1180px; margin: 0 auto; padding: 18px 18px 44px; }
+
+  /* Top bar */
+  .topbar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 14px;
+    gap: 12px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 18px;
   }
-  h1 { margin: 0; font-size: 1.65rem; letter-spacing: -0.02em; }
-  .subtitle { margin: 0 0 14px; color: var(--muted); }
-  .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .logo {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    font-weight: 700;
+    font-size: 1.15rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .beacon {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--red);
+    box-shadow: 0 0 0 0 rgba(255, 77, 66, 0.7);
+    animation: pulse 2s infinite;
+  }
+  .beacon.ok { background: var(--green); animation: none; box-shadow: 0 0 10px rgba(34, 197, 94, 0.5); }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(255, 77, 66, 0.65); }
+    70% { box-shadow: 0 0 0 8px rgba(255, 77, 66, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(255, 77, 66, 0); }
+  }
   .pill {
-    font-size: 0.8rem;
-    font-weight: 600;
-    padding: 4px 10px;
-    border: 1px solid var(--ink);
-    background: var(--card);
+    font: 600 0.74rem/1 var(--mono);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--muted);
   }
-  .pill.live { border-color: var(--ok); color: var(--ok); }
-  .pill.text { border-color: var(--warn); color: var(--warn); }
-  .meta {
+  .pill.live { border-color: rgba(34, 197, 94, 0.45); color: var(--green); background: rgba(34, 197, 94, 0.08); }
+  .pill.text { border-color: rgba(245, 166, 35, 0.45); color: var(--amber); background: rgba(245, 166, 35, 0.08); }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .select-wrap { display: flex; align-items: center; gap: 6px; font: 600 0.72rem/1 var(--mono); color: var(--muted); text-transform: uppercase; }
+
+  select, input, textarea, button { font: inherit; color: var(--ink); }
+  select, input[type="text"], textarea {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    outline: none;
+    transition: border-color 0.15s ease;
+  }
+  select:focus, input[type="text"]:focus, textarea:focus { border-color: var(--blue); }
+  button {
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    border-radius: 8px;
+    padding: 8px 13px;
+    font-weight: 600;
+    transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+  }
+  button:hover:not(:disabled) { border-color: #465a77; background: #1e2938; }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:disabled { opacity: 0.48; cursor: not-allowed; }
+  button.primary { background: var(--red); border-color: var(--red); color: #fff; }
+  button.primary:hover:not(:disabled) { background: #e83f35; border-color: #e83f35; }
+  button.action { background: var(--blue); border-color: var(--blue); color: #07101c; }
+  button.action:hover:not(:disabled) { background: #6ab1ff; border-color: #6ab1ff; }
+  button.recording { border-color: var(--red); color: var(--red); background: rgba(255, 77, 66, 0.12); }
+
+  /* Pager Intro */
+  .pager {
+    max-width: 720px;
+    margin: 44px auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-top: 4px solid var(--red);
+    border-radius: 12px;
+    padding: 28px;
+  }
+  .eyebrow {
+    font: 700 0.74rem/1 var(--mono);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--red);
+    margin-bottom: 10px;
+  }
+  .pager h1 { margin: 0 0 10px; font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.15; }
+  .pager p { margin: 0 0 20px; color: var(--muted); font-size: 1rem; }
+  .pager-specs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 10px;
+    margin-bottom: 22px;
+  }
+  .spec {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+  }
+  .spec b { display: block; font-size: 0.85rem; margin-bottom: 2px; }
+  .spec span { font-size: 0.8rem; color: var(--muted); }
+
+  /* HUD & Progress */
+  .hud {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
     gap: 12px;
-    font-size: 0.88rem;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin-bottom: 16px;
+  }
+  .steps { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 240px; }
+  .step {
+    flex: 1;
+    min-width: 68px;
+    font: 600 0.72rem/1.2 var(--mono);
+    padding: 7px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
     color: var(--muted);
-    margin-bottom: 8px;
-    font-weight: 600;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  #call {
-    background: var(--ink);
-    color: #fff;
-    border-top: 6px solid var(--red);
-    padding: 16px;
+  .step.current { border-color: var(--red); color: #fff; background: rgba(255, 77, 66, 0.14); }
+  .step.done { border-color: rgba(34, 197, 94, 0.5); color: var(--green); background: rgba(34, 197, 94, 0.1); }
+  .stats { display: flex; flex-wrap: wrap; gap: 14px; font: 600 0.8rem/1 var(--mono); font-variant-numeric: tabular-nums; }
+  .stat strong { color: var(--ink); }
+  .stat span { color: var(--muted); margin-right: 4px; }
+
+  /* Two-column War Room */
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.95fr);
+    gap: 16px;
+    align-items: start;
+  }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.015);
+  }
+  .card-body { padding: 16px; }
+  .sev {
+    font: 700 0.72rem/1 var(--mono);
+    padding: 4px 8px;
+    border-radius: 5px;
+    background: rgba(255, 77, 66, 0.18);
+    color: var(--red);
+    border: 1px solid rgba(255, 77, 66, 0.45);
+  }
+  .svc { font: 600 0.78rem/1 var(--mono); color: var(--blue); }
+  .incident-title { margin: 0; font-size: 1.12rem; }
+
+  /* Evidence Inspector */
+  .tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+  .tabs button { font: 600 0.8rem/1 var(--mono); padding: 7px 12px; }
+  .tabs button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  .terminal {
+    background: #070a0f;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    min-height: 152px;
+    max-height: 260px;
+    overflow: auto;
+    font: 0.82rem/1.55 var(--mono);
+    margin-bottom: 16px;
+  }
+  .term-placeholder { color: var(--muted); }
+  .term-line { display: flex; gap: 12px; }
+  .term-num { color: #475870; user-select: none; min-width: 20px; text-align: right; }
+  .term-text { white-space: pre-wrap; word-break: break-word; }
+  .term-text.err { color: #ff7b72; }
+  .term-text.warn { color: #f6b94d; }
+  .term-text.info { color: #8ad2ff; }
+
+  /* Fix cards */
+  .section-label {
+    display: block;
+    font: 700 0.72rem/1 var(--mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 8px;
+  }
+  .fixes { display: grid; gap: 8px; margin-bottom: 14px; }
+  .fix-opt {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    text-align: left;
+    padding: 10px 12px;
+    font-size: 0.92rem;
+    font-weight: 500;
+  }
+  .fix-opt .key {
+    font: 700 0.74rem/1 var(--mono);
+    padding: 4px 7px;
+    border-radius: 5px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .fix-opt[aria-checked="true"] {
+    border-color: var(--blue);
+    background: rgba(78, 161, 255, 0.13);
+  }
+  .fix-opt[aria-checked="true"] .key {
+    background: var(--blue);
+    color: #07101c;
+    border-color: var(--blue);
+  }
+  textarea { width: 100%; resize: vertical; min-height: 76px; font-size: 0.92rem; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+  .result {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    font-size: 0.9rem;
+  }
+  .result:empty { display: none; }
+  .result.ok { border-color: rgba(34, 197, 94, 0.5); background: rgba(34, 197, 94, 0.1); color: #86efac; }
+  .result.err { border-color: rgba(255, 77, 66, 0.5); background: rgba(255, 77, 66, 0.1); color: #fca5a5; }
+
+  /* Right column: Teammate Voice Bridge */
+  .bridge-status { display: flex; align-items: center; gap: 8px; font: 600 0.78rem/1 var(--mono); }
+  .wave { display: inline-flex; align-items: center; gap: 3px; height: 16px; }
+  .wave i {
+    display: block;
+    width: 3px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--muted);
+    transition: height 0.15s ease;
+  }
+  .wave.speaking i { background: var(--green); animation: eq 0.65s ease-in-out infinite alternate; }
+  .wave.speaking i:nth-child(2) { animation-delay: 0.15s; }
+  .wave.speaking i:nth-child(3) { animation-delay: 0.3s; }
+  .wave.speaking i:nth-child(4) { animation-delay: 0.1s; }
+  @keyframes eq { from { height: 4px; } to { height: 16px; } }
+
+  .feed {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 300px;
+    min-height: 200px;
+    overflow-y: auto;
     margin-bottom: 12px;
+    padding-right: 4px;
   }
-  .call-head {
+  .msg {
+    padding: 10px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    font-size: 0.9rem;
+  }
+  .msg.you { background: rgba(78, 161, 255, 0.1); border-color: rgba(78, 161, 255, 0.32); align-self: flex-end; max-width: 92%; }
+  .msg.hint { border-color: rgba(245, 166, 35, 0.45); background: rgba(245, 166, 35, 0.08); }
+  .msg-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font: 700 0.7rem/1 var(--mono);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 5px;
+  }
+  .msg-play { padding: 2px 7px; font-size: 0.68rem; border-radius: 5px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .chip { font-size: 0.75rem; padding: 4px 8px; border-radius: 999px; color: var(--muted); }
+  .ask-row { display: flex; gap: 6px; align-items: center; }
+  .ask-row input { flex: 1; min-width: 0; font-size: 0.88rem; }
+  .bridge-footer {
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 8px;
-    margin-bottom: 6px;
-    font-size: 0.8rem;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: #b7c6d9;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+    flex-wrap: wrap;
   }
-  #callText { margin: 0; font-size: 1.05rem; }
-  button, select, textarea {
-    font: inherit;
-    padding: 8px 12px;
-    border: 1px solid var(--ink);
-    background: var(--card);
-    color: var(--ink);
+
+  /* Final Debrief */
+  .debrief {
+    max-width: 760px;
+    margin: 24px auto;
+    background: var(--panel);
+    border: 1px solid rgba(34, 197, 94, 0.45);
+    border-top: 4px solid var(--green);
+    border-radius: 12px;
+    padding: 26px;
   }
-  button { cursor: pointer; font-weight: 600; }
-  button.primary { background: var(--ink); color: #fff; }
-  button.secondary { background: transparent; color: #fff; border-color: #7088a6; font-size: 0.82rem; padding: 4px 8px; }
-  button[aria-pressed="true"] { background: var(--ink); color: #fff; }
-  button:disabled, select:disabled, textarea:disabled { opacity: 0.55; cursor: not-allowed; }
-  .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; align-items: center; }
-  pre {
-    background: var(--card);
-    border: 1px solid #cbd5e1;
+  .score-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 10px;
+    margin: 16px 0;
+  }
+  .score-box {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
     padding: 12px;
-    overflow-x: auto;
-    min-height: 96px;
-    margin: 0 0 14px;
-    font: 0.88rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    white-space: pre-wrap;
-    word-break: break-word;
   }
-  label { display: block; font-size: 0.88rem; font-weight: 600; margin: 10px 0 4px; }
-  select#fix, textarea { width: 100%; }
-  #result {
-    margin-top: 12px;
-    padding: 10px 12px;
-    background: var(--card);
-    border-left: 4px solid var(--ink);
-    min-height: 1.5em;
+  .score-box span { display: block; font: 600 0.7rem/1 var(--mono); color: var(--muted); text-transform: uppercase; }
+  .score-box strong { font: 700 1.45rem/1.3 var(--mono); color: var(--ink); }
+  .debrief-quote {
+    background: #070a0f;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--green);
+    border-radius: 8px;
+    padding: 14px;
+    margin: 14px 0 18px;
+    font-size: 0.96rem;
   }
-  #result:empty { display: none; }
-  #result.ok { border-left-color: var(--ok); color: var(--ok); }
-  #result.err { border-left-color: var(--red); color: var(--red); }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-<main>
-  <header>
-    <div class="controls">
-      <h1>BlackBox</h1>
-      <span id="modePill" class="pill">Checking mode...</span>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">
+        <span id="beacon" class="beacon"></span>
+        <span>BlackBox // On-Call Bridge</span>
+      </div>
+      <span id="modePill" class="pill">Connecting...</span>
     </div>
-    <div class="controls">
-      <select id="lang" aria-label="Language">
-        <option value="en-IN">English</option>
-        <option value="hi-IN">हिन्दी</option>
-      </select>
+    <div class="toolbar">
+      <label class="select-wrap">
+        <span>Lang</span>
+        <select id="lang" aria-label="Language">
+          <option value="en-IN">English</option>
+          <option value="hi-IN">हिन्दी (Hindi)</option>
+        </select>
+      </label>
+      <label class="select-wrap">
+        <span>Caller</span>
+        <select id="speaker" aria-label="Teammate voice">
+          <option value="priya">Priya</option>
+          <option value="shubh">Shubh</option>
+          <option value="kavya">Kavya</option>
+          <option value="rahul">Rahul</option>
+        </select>
+      </label>
     </div>
   </header>
 
-  <p class="subtitle">Fix a broken server while your teammate is on the line.</p>
-  <button id="start" class="primary">Answer the call</button>
-
-  <div id="game" hidden>
-    <div class="meta">
-      <span id="metaLevel"></span>
-      <span id="metaHints"></span>
-      <span id="metaWrong"></span>
+  <section id="pager" class="pager">
+    <div class="eyebrow">Incoming SEV-1 Escalation · 5 Outages Queued</div>
+    <h1>Production is burning. Your teammate is on the line.</h1>
+    <p>Inspect live telemetry, question your on-call teammate in 11 Indian languages or English, ship the right fix, and prove you understand the root cause.</p>
+    <div class="pager-specs">
+      <div class="spec"><b>11 Indian Languages</b><span>Bulbul v3 TTS + Saaras v4 STT</span></div>
+      <div class="spec"><b>Two-Way Bridge</b><span>Interrogate live logs &amp; metrics</span></div>
+      <div class="spec"><b>AI Root-Cause Judge</b><span>Sarvam 105B grades why it broke</span></div>
     </div>
+    <button id="start" class="primary" type="button">Answer Incoming Call</button>
+  </section>
 
-    <section id="call">
-      <div class="call-head">
-        <span id="callTitle"></span>
-        <button id="replay" class="secondary" type="button" hidden>Replay voice</button>
+  <section id="game" hidden>
+    <div class="hud">
+      <div id="steps" class="steps" aria-label="Incident progress"></div>
+      <div class="stats">
+        <div class="stat"><span>SLA</span><strong id="clock">00:00</strong></div>
+        <div class="stat"><span>SCORE</span><strong id="score">0</strong></div>
+        <div class="stat"><span>HINTS</span><strong id="hintsUsed">0</strong></div>
+        <div class="stat"><span>FAILS</span><strong id="fails">0</strong></div>
       </div>
-      <p id="callText" aria-live="polite"></p>
-    </section>
-
-    <div class="row">
-      <button type="button" data-k="logs" aria-pressed="false">Logs</button>
-      <button type="button" data-k="metrics" aria-pressed="false">Metrics</button>
-      <button type="button" data-k="code" aria-pressed="false">Code</button>
-      <button type="button" id="hint">Ask for a hint</button>
     </div>
 
-    <pre id="out">Pick Logs, Metrics, or Code to inspect the incident.</pre>
+    <div class="grid">
+      <div class="card">
+        <div class="card-head">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span id="sevBadge" class="sev">SEV-1</span>
+            <span id="svcBadge" class="svc">checkout-api</span>
+            <h2 id="incTitle" class="incident-title"></h2>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="tabs">
+            <button type="button" data-k="logs" aria-pressed="false">Logs</button>
+            <button type="button" data-k="metrics" aria-pressed="false">Metrics</button>
+            <button type="button" data-k="code" aria-pressed="false">Code</button>
+          </div>
+          <div id="out" class="terminal" aria-live="polite">
+            <div class="term-placeholder">Select Logs, Metrics, or Code to inspect production telemetry.</div>
+          </div>
 
-    <label for="fix">Select fix</label>
-    <select id="fix" aria-label="Your fix"></select>
+          <span class="section-label">1. Choose Production Fix</span>
+          <div id="fixList" class="fixes" role="radiogroup" aria-label="Proposed fixes"></div>
 
-    <label for="reason">Explain why it broke (typed or spoken)</label>
-    <textarea id="reason" rows="3" placeholder="Explain the root cause in English, Hindi, or Hinglish..."></textarea>
+          <label class="section-label" for="reason">2. Explain Root Cause (Typed or Spoken)</label>
+          <textarea id="reason" placeholder="Why did it break? Explain in any supported Indian language or English..."></textarea>
 
-    <div class="row">
-      <button type="button" id="rec">Record reason</button>
-      <button type="button" id="apply" class="primary">Apply fix</button>
-      <button type="button" id="restart" hidden>Play again</button>
+          <div class="actions">
+            <button type="button" id="recReason">Speak Explanation</button>
+            <button type="button" id="apply" class="primary">Deploy Fix &amp; Verify</button>
+          </div>
+
+          <div id="result" class="result" aria-live="polite"></div>
+        </div>
+      </div>
+
+      <aside class="card">
+        <div class="card-head">
+          <div class="bridge-status">
+            <div id="wave" class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+            <span id="bridgeLabel">LIVE BRIDGE</span>
+          </div>
+          <button id="replay" type="button" hidden>Replay</button>
+        </div>
+        <div class="card-body">
+          <div id="feed" class="feed" aria-live="polite"></div>
+
+          <span class="section-label">Ask Teammate Live</span>
+          <div class="chips">
+            <button type="button" class="chip" data-q="When did the last deploy go out?">Recent deploy?</button>
+            <button type="button" class="chip" data-q="What is CPU and memory doing?">CPU / Memory?</button>
+            <button type="button" class="chip" data-q="Which endpoint or query is failing?">What is failing?</button>
+          </div>
+          <form id="askForm" class="ask-row">
+            <input id="askInput" type="text" placeholder="Ask about logs, metrics, or traffic..." maxlength="300">
+            <button type="button" id="recAsk" title="Speak question">Mic</button>
+            <button type="submit" id="askBtn" class="action">Ask</button>
+          </form>
+
+          <div class="bridge-footer">
+            <button type="button" id="hint">Request Hint</button>
+            <span id="hintStatus" style="font:600 0.76rem/1 var(--mono);color:var(--muted)"></span>
+          </div>
+        </div>
+      </aside>
     </div>
-  </div>
+  </section>
 
-  <p id="result" aria-live="polite"></p>
-</main>
+  <section id="debrief" class="debrief" hidden>
+    <div class="eyebrow" style="color:var(--green)">Shift Complete · All 5 Incidents Mitigated</div>
+    <h2 style="margin:0 0 8px">Post-Incident Shift Debrief</h2>
+    <div class="score-grid">
+      <div class="score-box"><span>Grade</span><strong id="finalGrade">S</strong></div>
+      <div class="score-box"><span>Total Score</span><strong id="finalScore">0</strong></div>
+      <div class="score-box"><span>Shift Time</span><strong id="finalTime">00:00</strong></div>
+      <div class="score-box"><span>Hints / Fails</span><strong id="finalRatio">0 / 0</strong></div>
+    </div>
+    <div id="debriefText" class="debrief-quote">Generating postmortem...</div>
+    <div class="actions">
+      <button type="button" id="replayDebrief" hidden>Replay Postmortem Voice</button>
+      <button type="button" id="copyReport">Copy Shift Report</button>
+      <button type="button" id="restart" class="primary">Start New Shift</button>
+    </div>
+  </section>
+
+  <div id="globalErr" class="result err" aria-live="polite"></div>
+</div>
 
 <script>
 const $ = id => document.getElementById(id);
 const MAX_RECORD_SECONDS = 28;
-let level = 0, hints = 0, hintsLeft = 0, wrong = 0, total = 0;
-let seen = new Set(), recorder = null, recordTimer = null, recordSeconds = 0;
-let activeAudio = null, lastAudio = null, busy = false;
+const SCENARIO_IDS = ["pool", "slow", "cache", "retry", "oom"];
+
+let level = 0, total = 5, hints = 0, hintsLeft = 0, totalHints = 0, wrong = 0, incidentWrong = 0, score = 0;
+let selectedFix = 0, seen = new Set(), history = [];
+let busy = false, shiftStart = 0, clockTimer = null;
+let activeAudio = null, lastAudio = null, debriefAudio = null;
+let recorder = null, recordTimer = null, recordTarget = null;
 
 async function post(url, body) {
   const res = await fetch(url, {
@@ -188,16 +546,40 @@ async function post(url, body) {
   return data;
 }
 
+function fmtTime(sec) {
+  const m = String(Math.floor(sec / 60)).padStart(2, "0");
+  const s = String(sec % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+function elapsedSec() {
+  return shiftStart ? Math.max(0, Math.floor((Date.now() - shiftStart) / 1000)) : 0;
+}
+
+function startClock() {
+  if (clockTimer) clearInterval(clockTimer);
+  shiftStart = Date.now();
+  $("clock").textContent = "00:00";
+  clockTimer = setInterval(() => { $("clock").textContent = fmtTime(elapsedSec()); }, 1000);
+}
+
+function stopClock() {
+  if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
+}
+
+function speakerName() {
+  const s = $("speaker").value || "priya";
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 function setResult(text, kind = "") {
   const el = $("result");
   el.textContent = text;
-  el.className = kind;
+  el.className = kind ? `result ${kind}` : "result";
 }
 
-function updateMeta() {
-  $("metaLevel").textContent = `Incident ${level + 1} of ${total}`;
-  $("metaHints").textContent = `Hints used: ${hints}`;
-  $("metaWrong").textContent = `Failed attempts: ${wrong}`;
+function setGlobalErr(text = "") {
+  $("globalErr").textContent = text;
 }
 
 function playAudio(b64) {
@@ -205,212 +587,383 @@ function playAudio(b64) {
     activeAudio.pause();
     activeAudio = null;
   }
-  lastAudio = b64 || null;
-  $("replay").hidden = !lastAudio;
-  if (!lastAudio) return;
-  activeAudio = new Audio("data:audio/wav;base64," + lastAudio);
-  activeAudio.play().catch(() => {});
+  $("wave").classList.remove("speaking");
+  if (!b64) return;
+  lastAudio = b64;
+  $("replay").hidden = false;
+  activeAudio = new Audio("data:audio/wav;base64," + b64);
+  activeAudio.onplay = () => $("wave").classList.add("speaking");
+  activeAudio.onended = () => $("wave").classList.remove("speaking");
+  activeAudio.onpause = () => $("wave").classList.remove("speaking");
+  activeAudio.play().catch(() => $("wave").classList.remove("speaking"));
 }
 
-function say(r) {
-  $("callText").textContent = r.text || "";
-  playAudio(r.audio);
+function addMessage(role, label, text, audioB64 = null, kind = "") {
+  const item = document.createElement("div");
+  item.className = `msg ${role} ${kind}`.trim();
+  const head = document.createElement("div");
+  head.className = "msg-head";
+  const who = document.createElement("span");
+  who.textContent = label;
+  head.appendChild(who);
+  if (audioB64) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "msg-play";
+    btn.textContent = "Play";
+    btn.onclick = () => playAudio(audioB64);
+    head.appendChild(btn);
+  }
+  const body = document.createElement("div");
+  body.textContent = text;
+  item.append(head, body);
+  $("feed").appendChild(item);
+  $("feed").scrollTop = $("feed").scrollHeight;
+  if (audioB64) playAudio(audioB64);
+}
+
+function renderEvidence(text, kind) {
+  const box = $("out");
+  box.replaceChildren();
+  const lines = String(text || "").split("\n");
+  lines.forEach((line, idx) => {
+    const row = document.createElement("div");
+    row.className = "term-line";
+    const num = document.createElement("span");
+    num.className = "term-num";
+    num.textContent = String(idx + 1).padStart(2, "0");
+    const span = document.createElement("span");
+    span.className = "term-text";
+    if (kind === "logs") {
+      if (line.includes("ERROR")) span.classList.add("err");
+      else if (line.includes("WARN")) span.classList.add("warn");
+      else if (line.includes("INFO")) span.classList.add("info");
+    }
+    span.textContent = line;
+    row.append(num, span);
+    box.appendChild(row);
+  });
+}
+
+function renderFixes(fixes) {
+  selectedFix = 0;
+  const labels = ["A", "B", "C", "D"];
+  $("fixList").replaceChildren(
+    ...fixes.map((text, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "fix-opt";
+      btn.setAttribute("role", "radio");
+      btn.setAttribute("aria-checked", idx === 0 ? "true" : "false");
+      const k = document.createElement("span");
+      k.className = "key";
+      k.textContent = labels[idx] || String(idx + 1);
+      const t = document.createElement("span");
+      t.textContent = text;
+      btn.append(k, t);
+      btn.onclick = () => {
+        selectedFix = idx;
+        [...$("fixList").children].forEach((el, j) => el.setAttribute("aria-checked", j === idx ? "true" : "false"));
+      };
+      return btn;
+    })
+  );
+}
+
+function updateHud(completed = level) {
+  $("score").textContent = String(score);
+  $("hintsUsed").textContent = String(totalHints);
+  $("fails").textContent = String(wrong);
+  $("bridgeLabel").textContent = `${speakerName()} · ${$("lang").value}`;
+  $("steps").replaceChildren(
+    ...Array.from({ length: total }, (_, i) => {
+      const el = document.createElement("div");
+      el.className = "step";
+      const tag = SCENARIO_IDS[i] ? `0${i + 1} ${SCENARIO_IDS[i]}` : `0${i + 1}`;
+      el.textContent = tag;
+      if (i < completed) el.classList.add("done");
+      else if (i === completed) el.classList.add("current");
+      return el;
+    })
+  );
+}
+
+function updateHintControls() {
+  if (hintsLeft <= 0) {
+    $("hint").disabled = true;
+    $("hint").textContent = hints === 0 ? "No Hints Available" : "Hints Exhausted";
+    $("hintStatus").textContent = hints === 0 ? "Zero-hint incident" : "0 left";
+  } else {
+    $("hint").disabled = busy;
+    $("hint").textContent = `Request Hint (${hintsLeft} left)`;
+    $("hintStatus").textContent = `${hintsLeft} remaining`;
+  }
 }
 
 function setBusy(state) {
   busy = state;
   $("start").disabled = state;
-  $("apply").disabled = state || $("restart").hidden === false;
+  $("apply").disabled = state;
+  $("askBtn").disabled = state;
   $("hint").disabled = state || hintsLeft <= 0;
-}
-
-function clearEvidenceButtons() {
-  document.querySelectorAll("[data-k]").forEach(btn => btn.setAttribute("aria-pressed", "false"));
-}
-
-function updateHintButton() {
-  if (hintsLeft <= 0) {
-    if (hints === 0) {
-      $("hint").hidden = true;
-    } else {
-      $("hint").hidden = false;
-      $("hint").disabled = true;
-      $("hint").textContent = "No hints left";
-    }
-    return;
-  }
-  $("hint").hidden = false;
-  $("hint").disabled = busy;
-  $("hint").textContent = `Ask for a hint (${hintsLeft} left)`;
 }
 
 async function checkHealth() {
   try {
     const res = await fetch("/health");
     const data = await res.json();
+    if (Array.isArray(data.languages)) {
+      const current = $("lang").value;
+      $("lang").replaceChildren(...data.languages.map(l => new Option(l.name, l.code)));
+      if (data.languages.some(l => l.code === current)) $("lang").value = current;
+    }
+    if (Array.isArray(data.speakers)) {
+      const current = $("speaker").value;
+      $("speaker").replaceChildren(
+        ...data.speakers.map(s => new Option(s.charAt(0).toUpperCase() + s.slice(1), s))
+      );
+      if (data.speakers.includes(current)) $("speaker").value = current;
+    }
     const pill = $("modePill");
     if (data.sarvam) {
-      pill.textContent = "Voice + LLM Judge Active";
+      pill.textContent = "Sarvam Voice + LLM Active";
       pill.className = "pill live";
+      $("beacon").classList.add("ok");
     } else {
-      pill.textContent = "Text Mode (No API Key)";
+      pill.textContent = "Text Fallback (No Key)";
       pill.className = "pill text";
     }
   } catch {
-    $("modePill").textContent = "Offline";
+    $("modePill").textContent = "Server Offline";
   }
 }
 
-async function load() {
+async function loadIncident() {
   setBusy(true);
-  $("start").textContent = "Connecting...";
+  $("start").textContent = "Connecting Bridge...";
+  setGlobalErr("");
   try {
-    const s = await post("/start", { level, lang: $("lang").value });
+    const s = await post("/start", { level, lang: $("lang").value, speaker: $("speaker").value });
     total = s.total;
     hints = 0;
+    incidentWrong = 0;
     hintsLeft = s.hints_left;
     seen.clear();
-    clearEvidenceButtons();
+    history = [];
+    lastAudio = null;
+    $("replay").hidden = true;
+    $("pager").hidden = true;
+    $("debrief").hidden = true;
     $("game").hidden = false;
-    $("start").hidden = true;
-    $("restart").hidden = true;
-    $("fix").disabled = false;
-    $("reason").disabled = false;
-    $("rec").disabled = false;
-    $("callTitle").textContent = `Incident ${level + 1}: ${s.title}`;
-    $("out").textContent = "Pick Logs, Metrics, or Code to inspect the incident.";
+    $("sevBadge").textContent = s.severity || "SEV-1";
+    $("svcBadge").textContent = s.service || "prod-api";
+    $("incTitle").textContent = s.title;
     $("reason").value = "";
-    $("fix").replaceChildren(...s.fixes.map((f, i) => new Option(f, i)));
-    updateMeta();
-    updateHintButton();
-    say(s);
+    $("feed").replaceChildren();
+    document.querySelectorAll("[data-k]").forEach(b => b.setAttribute("aria-pressed", "false"));
+    const ph = document.createElement("div");
+    ph.className = "term-placeholder";
+    ph.textContent = "Select Logs, Metrics, or Code to inspect production telemetry.";
+    $("out").replaceChildren(ph);
+    renderFixes(s.fixes);
+    updateHud();
+    updateHintControls();
+    addMessage("teammate", `${speakerName()} · Incoming Call`, s.text, s.audio);
+    history.push({ role: "assistant", content: s.text });
   } catch (err) {
-    setResult(err.message || "Could not connect to server.", "err");
+    setGlobalErr(err.message || "Failed to connect to incident bridge.");
   } finally {
-    $("start").textContent = "Answer the call";
+    $("start").textContent = "Answer Incoming Call";
     setBusy(false);
-    $("apply").disabled = false;
+    updateHintControls();
   }
 }
 
-$("start").onclick = () => { setResult(""); load(); };
+async function showDebrief() {
+  stopClock();
+  updateHud(total);
+  const elapsed = elapsedSec();
+  const grade = wrong === 0 && totalHints <= 2 ? "S" : wrong <= 2 ? "A" : "B";
+  $("game").hidden = true;
+  $("debrief").hidden = false;
+  $("finalGrade").textContent = grade;
+  $("finalScore").textContent = String(score);
+  $("finalTime").textContent = fmtTime(elapsed);
+  $("finalRatio").textContent = `${totalHints} / ${wrong}`;
+  $("debriefText").textContent = "Compiling Sarvam post-shift debrief...";
+  $("replayDebrief").hidden = true;
+  try {
+    const r = await post("/debrief", {
+      lang: $("lang").value,
+      speaker: $("speaker").value,
+      stats: { solved: total, total, elapsed_s: elapsed, hints: totalHints, wrong, score },
+    });
+    $("debriefText").textContent = r.text;
+    debriefAudio = r.audio || null;
+    $("replayDebrief").hidden = !debriefAudio;
+    if (debriefAudio) playAudio(debriefAudio);
+  } catch {
+    $("debriefText").textContent = `Resolved all ${total} incidents in ${fmtTime(elapsed)} with score ${score}.`;
+  }
+}
+
+$("start").onclick = () => {
+  level = 0; wrong = 0; totalHints = 0; score = 0;
+  setResult("");
+  startClock();
+  loadIncident();
+};
+
 $("replay").onclick = () => playAudio(lastAudio);
+$("replayDebrief").onclick = () => playAudio(debriefAudio);
 
 document.querySelectorAll("[data-k]").forEach(btn => {
   btn.onclick = async () => {
     const kind = btn.dataset.k;
-    clearEvidenceButtons();
+    document.querySelectorAll("[data-k]").forEach(b => b.setAttribute("aria-pressed", "false"));
     btn.setAttribute("aria-pressed", "true");
     seen.add(kind);
     try {
       const r = await post("/evidence", { level, kind });
-      $("out").textContent = r.text;
+      renderEvidence(r.text, kind);
     } catch (err) {
       setResult(err.message, "err");
     }
   };
 });
 
+async function askTeammate(question) {
+  const q = question.trim();
+  if (!q || busy) return;
+  addMessage("you", "You", q);
+  $("askInput").value = "";
+  setBusy(true);
+  try {
+    const r = await post("/ask", {
+      level,
+      question: q,
+      lang: $("lang").value,
+      speaker: $("speaker").value,
+      history,
+    });
+    history.push({ role: "user", content: q }, { role: "assistant", content: r.text });
+    addMessage("teammate", speakerName(), r.text, r.audio);
+  } catch (err) {
+    setResult(err.message || "Teammate unreachable.", "err");
+  } finally {
+    setBusy(false);
+    updateHintControls();
+  }
+}
+
+$("askForm").onsubmit = e => { e.preventDefault(); askTeammate($("askInput").value); };
+document.querySelectorAll("[data-q]").forEach(btn => {
+  btn.onclick = () => askTeammate(btn.dataset.q);
+});
+
 $("hint").onclick = async () => {
   if (busy || hintsLeft <= 0) return;
   setBusy(true);
-  $("hint").textContent = "Calling teammate...";
+  $("hint").textContent = "Calling...";
   try {
     const usedNow = hints;
-    const r = await post("/hint", { level, used: usedNow, lang: $("lang").value });
+    const r = await post("/hint", { level, used: usedNow, lang: $("lang").value, speaker: $("speaker").value });
     hints = usedNow + 1;
+    totalHints++;
     hintsLeft = typeof r.hints_left === "number" ? r.hints_left : Math.max(0, hintsLeft - 1);
-    updateMeta();
-    say(r);
+    updateHud();
+    addMessage("teammate", `${speakerName()} · Hint`, r.text, r.audio, "hint");
+    history.push({ role: "assistant", content: r.text });
   } catch (err) {
     setResult(err.message, "err");
   } finally {
     setBusy(false);
-    updateHintButton();
+    updateHintControls();
   }
 };
 
 $("apply").onclick = async () => {
   if (busy) return;
-  if (!seen.size) return setResult("Inspect Logs, Metrics, or Code before applying a fix.", "err");
+  if (!seen.size) return setResult("Inspect Logs, Metrics, or Code before deploying a fix.", "err");
   setBusy(true);
-  $("apply").textContent = "Checking...";
+  $("apply").textContent = "Deploying & Judging...";
   try {
     const r = await post("/fix", {
       level,
-      fix: +$("fix").value,
+      fix: selectedFix,
       reason: $("reason").value,
       lang: $("lang").value,
     });
     if (!r.solved) {
       wrong++;
-      updateMeta();
+      incidentWrong++;
+      updateHud();
       if (!r.right) {
-        setResult("Still failing. Check the logs, metrics, and code again.", "err");
+        setResult("Production still failing — inspect telemetry and pick another fix.", "err");
       } else {
-        setResult(r.feedback ? `Right fix — ${r.feedback}` : "Right fix. Now explain the root cause.", "err");
+        setResult(r.feedback ? `Right fix — ${r.feedback}` : "Right fix. Explain the root cause clearly.", "err");
       }
       return;
     }
-    const note = `Incident ${level + 1} solved! Hints: ${hints}. Failed attempts: ${wrong}.`;
+    const gained = Math.max(250, 1000 - hints * 150 - incidentWrong * 75);
+    score += gained;
+    const note = `Incident ${level + 1} mitigated (+${gained} pts).`;
     const extra = r.feedback ? ` ${r.feedback}` : "";
     if (++level < total) {
-      await load();
+      await loadIncident();
       setResult(note + extra, "ok");
     } else {
-      setResult(note + extra + " All incidents closed.", "ok");
-      $("apply").disabled = true;
-      $("rec").disabled = true;
-      $("fix").disabled = true;
-      $("reason").disabled = true;
-      $("hint").disabled = true;
-      $("restart").hidden = false;
+      await showDebrief();
     }
   } catch (err) {
-    setResult(err.message || "Could not submit fix.", "err");
+    setResult(err.message || "Deployment check failed.", "err");
   } finally {
-    $("apply").textContent = "Apply fix";
+    $("apply").textContent = "Deploy Fix & Verify";
     setBusy(false);
-    if ($("restart").hidden === false) $("apply").disabled = true;
+    updateHintControls();
   }
 };
 
-$("restart").onclick = () => {
-  level = 0;
-  wrong = 0;
-  setResult("");
-  load();
-};
-
-function stopRecordingTimer() {
-  if (recordTimer) {
-    clearInterval(recordTimer);
-    recordTimer = null;
-  }
+function stopRecordTimer() {
+  if (recordTimer) { clearInterval(recordTimer); recordTimer = null; }
 }
 
-$("rec").onclick = async () => {
+function resetRecLabels() {
+  $("recReason").textContent = "Speak Explanation";
+  $("recReason").classList.remove("recording");
+  $("recAsk").textContent = "Mic";
+  $("recAsk").classList.remove("recording");
+  $("recReason").disabled = false;
+  $("recAsk").disabled = false;
+}
+
+async function toggleMic(target) {
   if (recorder?.state === "recording") {
-    stopRecordingTimer();
+    stopRecordTimer();
     recorder.stop();
     return;
   }
+  recordTarget = target;
+  const btn = target === "ask" ? $("recAsk") : $("recReason");
+  const other = target === "ask" ? $("recReason") : $("recAsk");
+  other.disabled = true;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const parts = [];
     recorder = new MediaRecorder(stream);
     recorder.ondataavailable = e => { if (e.data && e.data.size > 0) parts.push(e.data); };
     recorder.onstop = async () => {
-      stopRecordingTimer();
+      stopRecordTimer();
       stream.getTracks().forEach(t => t.stop());
       const mime = recorder.mimeType || "audio/webm";
       const blob = new Blob(parts, { type: mime });
       if (!blob.size) {
-        $("rec").textContent = "Record reason";
-        return setResult("No audio captured. Try again or type your explanation.", "err");
+        resetRecLabels();
+        return setResult("No audio captured. Try again or type.", "err");
       }
-      $("rec").disabled = true;
-      $("rec").textContent = "Transcribing...";
+      btn.disabled = true;
+      btn.classList.remove("recording");
+      btn.textContent = target === "ask" ? "..." : "Transcribing...";
       try {
         const lang = encodeURIComponent($("lang").value);
         const res = await fetch(`/transcribe?lang=${lang}`, {
@@ -420,33 +973,65 @@ $("rec").onclick = async () => {
         });
         const r = await res.json().catch(() => ({}));
         if (!res.ok || !r.text) {
-          setResult(r.error || "Couldn't transcribe audio. Type your reason instead.", "err");
+          setResult(r.error || "Could not transcribe audio. Try typing instead.", "err");
+        } else if (recordTarget === "ask") {
+          $("askInput").value = r.text;
+          resetRecLabels();
+          await askTeammate(r.text);
+          return;
         } else {
           $("reason").value = r.text;
           setResult("");
         }
       } catch {
-        setResult("Transcription request failed. Type your reason instead.", "err");
+        setResult("Transcription failed. Type instead.", "err");
       } finally {
-        $("rec").disabled = false;
-        $("rec").textContent = "Record reason";
+        resetRecLabels();
       }
     };
-    recordSeconds = 0;
+    let secs = 0;
     recorder.start();
-    $("rec").textContent = `Stop recording (0/${MAX_RECORD_SECONDS}s)`;
+    btn.classList.add("recording");
+    btn.textContent = target === "ask" ? `Stop 0s` : `Stop (${secs}/${MAX_RECORD_SECONDS}s)`;
     recordTimer = setInterval(() => {
-      recordSeconds++;
-      $("rec").textContent = `Stop recording (${recordSeconds}/${MAX_RECORD_SECONDS}s)`;
-      if (recordSeconds >= MAX_RECORD_SECONDS && recorder?.state === "recording") {
-        recorder.stop();
-      }
+      secs++;
+      btn.textContent = target === "ask" ? `Stop ${secs}s` : `Stop (${secs}/${MAX_RECORD_SECONDS}s)`;
+      if (secs >= MAX_RECORD_SECONDS && recorder?.state === "recording") recorder.stop();
     }, 1000);
   } catch {
-    setResult("Microphone unavailable. Type your explanation instead.", "err");
+    resetRecLabels();
+    setResult("Microphone unavailable. Type instead.", "err");
+  }
+}
+
+$("recReason").onclick = () => toggleMic("reason");
+$("recAsk").onclick = () => toggleMic("ask");
+
+$("copyReport").onclick = async () => {
+  const report = [
+    "BlackBox // On-Call Shift Report",
+    `Grade: ${$("finalGrade").textContent} | Score: ${score} | Time: ${$("finalTime").textContent}`,
+    `Incidents: ${total}/${total} | Hints: ${totalHints} | Failed Deploys: ${wrong}`,
+    `Debrief: ${$("debriefText").textContent}`,
+  ].join("\n");
+  try {
+    await navigator.clipboard.writeText(report);
+    $("copyReport").textContent = "Copied!";
+    setTimeout(() => { $("copyReport").textContent = "Copy Shift Report"; }, 1800);
+  } catch {
+    $("copyReport").textContent = "Clipboard blocked";
   }
 };
 
+$("restart").onclick = () => {
+  level = 0; wrong = 0; totalHints = 0; score = 0;
+  setResult("");
+  startClock();
+  loadIncident();
+};
+
+$("lang").onchange = () => { if (!$("game").hidden) updateHud(); };
+$("speaker").onchange = () => { if (!$("game").hidden) updateHud(); };
 checkHealth();
 </script>
 </body>

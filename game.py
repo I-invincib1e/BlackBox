@@ -9,7 +9,12 @@ EVIDENCE_KINDS = ("logs", "metrics", "code")
 def public(level):
     """What the browser may see: never the answer, hints or keywords."""
     s = SCENARIOS[level]
-    return {k: s[k] for k in ("title", "call", "fixes")} | {
+    return {
+        "title": s["title"],
+        "severity": s.get("severity", "SEV-1"),
+        "service": s.get("service", "prod-api"),
+        "call": s["call"],
+        "fixes": s["fixes"],
         "level": level,
         "total": len(SCENARIOS),
         "hints_left": len(s["hints"]),
@@ -36,6 +41,33 @@ def keyword_explained(level, reason):
     s = SCENARIOS[level]
     lowered = reason.lower()
     return any(word in lowered for word in s["keywords"])
+
+
+def offline_teammate_reply(level, question):
+    """Deterministic text-mode fallback when Sarvam API is unavailable."""
+    s = SCENARIOS[level]
+    q = (question or "").lower()
+    if any(w in q for w in ("cpu", "mem", "ram", "metric", "rate", "load", "traffic")):
+        return f"Check Metrics — here is what I see: {s['evidence']['metrics']}"
+    if any(w in q for w in ("log", "error", "deploy", "when", "timeout", "warn")):
+        first_line = s["evidence"]["logs"].splitlines()[0]
+        return f"From the logs right now: {first_line}. Open Logs to inspect the full trace."
+    if any(w in q for w in ("code", "func", "line", "file", "query", "loop")):
+        return "Pull up the Code tab — the bug is right in that function."
+    return f"I'm still watching {s.get('service', 'the service')} melt down. Check Logs, Metrics, and Code."
+
+
+def offline_debrief(stats):
+    """Deterministic post-shift debrief when Sarvam API is unavailable."""
+    solved = int(stats.get("solved", 0))
+    total = int(stats.get("total", len(SCENARIOS)))
+    hints = int(stats.get("hints", 0))
+    wrong = int(stats.get("wrong", 0))
+    elapsed = int(stats.get("elapsed_s", 0))
+    return (
+        f"Shift complete: resolved {solved}/{total} incidents in {elapsed}s "
+        f"with {hints} hints and {wrong} failed deploys."
+    )
 
 
 def check(level, fix, reason, judge=None):
