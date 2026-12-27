@@ -8,7 +8,16 @@ from urllib.parse import parse_qs, urlsplit
 import game
 import sarvam
 
-PAGE = Path(__file__).parent / "static" / "index.html"
+STATIC_DIR = (Path(__file__).parent / "static").resolve()
+PAGE = STATIC_DIR / "index.html"
+STATIC_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".gif": "image/gif",
+}
 LANGS = {
     "en-IN": "English",
     "hi-IN": "Hindi",
@@ -109,6 +118,13 @@ class Handler(BaseHTTPRequestHandler):
             )
         elif path == "/favicon.ico":
             self.send(b"", "image/x-icon", status=204)
+        elif path.startswith("/static/"):
+            rel = path[len("/static/"):]
+            target = (STATIC_DIR / rel).resolve()
+            if not rel or not target.is_file() or not target.is_relative_to(STATIC_DIR):
+                return self.send({"error": "not found"}, status=404)
+            kind = STATIC_TYPES.get(target.suffix.lower(), "application/octet-stream")
+            self.send(target.read_bytes(), kind)
         else:
             self.send({"error": "not found"}, status=404)
 

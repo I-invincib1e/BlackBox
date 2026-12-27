@@ -283,6 +283,19 @@ class ServerTest(unittest.TestCase):
         status, html = self._request("/")
         self.assertEqual(status, 200)
         self.assertIn(b"BlackBox", html)
+        self.assertIn(b"/static/styles.css", html)
+        self.assertIn(b"/static/app.js", html)
+
+        status, css = self._request("/static/styles.css")
+        self.assertEqual(status, 200)
+        self.assertIn(b"--bg: #09090b", css)
+
+        status, js = self._request("/static/app.js")
+        self.assertEqual(status, 200)
+        self.assertIn(b"enterIncidentUI", js)
+
+        status, _ = self._request("/static/../server.py")
+        self.assertEqual(status, 404)
 
         status, body = self._request("/favicon.ico")
         self.assertEqual(status, 204)

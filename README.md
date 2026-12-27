@@ -50,5 +50,7 @@ Includes `Dockerfile`, `.dockerignore`, `render.yaml`, and `railway.toml`. `serv
 - `game.py` — scenario validation, custom scenario store, game rules & offline fallbacks
 - `sarvam.py` — stdlib Sarvam AI client (generator, shell sim, interview probe/grade, chat v2, `bulbul:v4-flash`, `saaras:v4` + `keyterms`, `/text-lid`, `mayura:v1`, `.env` loader)
 - `server.py` — host-ready HTTP server (`/`, `/health`, `/start`, `/generate`, `/evidence`, `/exec`, `/hint`, `/ask`, `/translate`, `/fix`, `/interview`, `/debrief`, `/transcribe`)
-- `static/index.html` — War-Room Bridge, Incident Lab, Shell Terminal, and Mock Interview UI
+- `static/index.html` — semantic HTML shell (Mission Control, Glassmorphism Call Modal, 3-Pane Workspace, Postmortem Report)
+- `static/styles.css` — Industrial Minimalist + Technical Swiss + Glassmorphism stylesheet
+- `static/app.js` — interactive frontend state, audio/mic recording, shell, consequences & history client
 - `test_game.py` — unit & HTTP server integration tests
