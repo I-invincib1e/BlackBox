@@ -47,8 +47,8 @@
     <div class="hero">
       <div>
         <div class="kicker">Production Incident Console · Sarvam AI</div>
-        <h1>Diagnose live outages under calm engineering pressure.</h1>
-        <p class="hero-sub">Inspect production logs, execute CLI diagnostics, talk through root causes with an AI on-call teammate across 11 languages, and defend your rollout strategy.</p>
+        <h1>Your first production outage shouldn't happen in production.</h1>
+        <p class="hero-sub">Investigate failures, diagnose root causes and defend your decisions alongside an AI teammate. Practice in 11 languages.</p>
         <div class="hero-actions">
           <button id="start" class="btn-primary hero-cta" type="button">Start Incident</button>
           <label class="mode-switch">
@@ -161,7 +161,10 @@
             <button type="button" data-k="metrics" aria-pressed="false">Metrics</button>
             <button type="button" data-k="code" aria-pressed="false">Code</button>
           </div>
-          <button type="button" id="translateBtn" aria-pressed="false" style="padding:4px 9px;font-size:0.72rem">Translate → Hindi</button>
+          <div style="display:flex;align-items:center;gap:6px">
+            <button type="button" id="translateBtn" aria-pressed="false" style="padding:4px 9px;font-size:0.72rem">Translate → Hindi</button>
+            <button type="button" id="expandTelemetry" aria-pressed="false" style="padding:4px 9px;font-size:0.72rem">Expand</button>
+          </div>
         </div>
         <div class="pane-body">
           <div id="out" class="code-view" aria-live="polite">
@@ -174,7 +177,10 @@
       <section id="paneTerminal" class="pane collapsed">
         <div class="pane-head">
           <span class="pane-title">Diagnostic Shell &amp; Remediation</span>
-          <span id="failsCounter" style="font:500 0.72rem/1 var(--mono);color:var(--muted)">Fails: 0</span>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span id="failsCounter" style="font:500 0.72rem/1 var(--mono);color:var(--muted)">Fails: 0</span>
+            <button type="button" id="expandTerminal" aria-pressed="false" style="padding:4px 9px;font-size:0.72rem">Expand</button>
+          </div>
         </div>
         <div class="pane-body">
           <div id="shellOut" class="term-box" aria-live="polite">
@@ -306,6 +312,6 @@
 
   <div id="globalErr" class="feedback-banner err" style="max-width:720px;margin:12px auto" aria-live="polite"></div>
 
-<script src="/static/app.js" defer></script>
+<script type="module" src="/static/app.js"></script>
 </body>
 </html>

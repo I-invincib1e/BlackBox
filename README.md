@@ -9,8 +9,8 @@ Built for the **Sarvam Year-End Hackathon** (*Learn a New Skill* track).
 
 - **Infinite Custom Incident Lab (`POST /generate`)**: Type *any* tech stack or outage (`Kubernetes CrashLoopBackOff`, `Postgres Deadlock`, `Redis Stampede`, `Kafka Lag`) + seniority (`Junior`, `Senior`, `Staff`) — `sarvam-105b-conversations` (`json_schema`) generates a full, voice-acted incident drill on demand.
 - **Interactive Diagnostic Shell (`POST /exec`)**: Don't just read static tabs — run real CLI diagnostics (`git log -n 3`, `top`, `curl -i /health`, `EXPLAIN`, `kubectl get pods`) inside the terminal and get telemetry-consistent stdout/stderr.
-- **Dynamic System State & Consequences (`POST /fix`)**: Bad deploys aren't just "try again"—restarting clears pools briefly before re-exhausting them, raising pool size saturates Postgres CPU (`100/100`), service health & error rates degrade under bad fixes and SLA delay, and Logs/Metrics/Shell/Teammate Q&A all react to the mutated state.
-- **Persistent Performance & Learning History**: Tracks past shifts, custom drills, Personal Best scores, clean-solve percentages, interview readiness trends, and category mastery (`Connection Leaks`, `SQL Indexing`, `Cache Keys`, `Retry Storms`, `Memory Leaks`, plus custom topics).
+- **Unified Simulation State & Consequences (`POST /fix`, `POST /exec`, `POST /evidence`, `POST /ask`)**: Every subsystem reads the same authoritative server-side session state (`sessions` SQLite table). Deploying a wrong fix—such as raising DB pool size to `100/100`—immediately mutates health, error rates, live logs, telemetry metrics, diagnostic `top`/`tail`/`curl` shell output, and AI teammate responses together.
+- **Spoiler-Free Mastery & Persistent History (`SQLite` + `/history`)**: Tracks completed shifts, custom drills, Personal Best scores, clean-solve percentages, interview readiness trends, and custom scenarios in `blackbox.db`. Mastery tags show broad domain areas (`Database Pool`, `SQL Querying`, `Caching`, `Reliability`, `Runtime Memory`) before an incident is attempted and reveal exact skills only after practice.
 - **Mock On-Call Interview Mode (`POST /interview`)**: After fixing an incident, defend your rollout strategy, canary checks, and rollback triggers to an AI Staff Lead (`bulbul:v4-flash` voice + rubric grading) for a **Hire Readiness Scorecard**.
 - **Full Sarvam Voice & Multilingual Stack**:
   - **11 Languages (`bulbul:v4-flash`, `saaras:v4`, `mayura:v1`, `/text-lid`, `sarvam-105b-conversations`)**: English, Hindi, Bengali, Tamil, Telugu, Kannada, Malayalam, Marathi, Gujarati, Punjabi, and Odia.
@@ -47,10 +47,10 @@ Includes `Dockerfile`, `.dockerignore`, `render.yaml`, and `railway.toml`. `serv
 ## Layout
 
 - `scenarios.json` — five built-in escalating production incidents (`pool`, `slow`, `cache`, `retry`, `oom`)
-- `game.py` — scenario validation, custom scenario store, game rules & offline fallbacks
+- `game.py` — scenario validation, SQLite persistence (`custom_scenarios`, `sessions`, `runs`, `mastery`), causal fallback checks & offline simulation
 - `sarvam.py` — stdlib Sarvam AI client (generator, shell sim, interview probe/grade, chat v2, `bulbul:v4-flash`, `saaras:v4` + `keyterms`, `/text-lid`, `mayura:v1`, `.env` loader)
-- `server.py` — host-ready HTTP server (`/`, `/health`, `/start`, `/generate`, `/evidence`, `/exec`, `/hint`, `/ask`, `/translate`, `/fix`, `/interview`, `/debrief`, `/transcribe`)
-- `static/index.html` — semantic HTML shell (Mission Control, Glassmorphism Call Modal, 3-Pane Workspace, Postmortem Report)
+- `server.py` — host-ready HTTP server (`/`, `/health`, `/history`, `/start`, `/generate`, `/evidence`, `/tick`, `/exec`, `/hint`, `/ask`, `/translate`, `/fix`, `/interview`, `/debrief`, `/transcribe`)
+- `static/index.html` — semantic HTML shell (Mission Control, Glassmorphism Call Modal, 3-Pane Workspace with Focus Mode, Postmortem Report)
 - `static/styles.css` — Industrial Minimalist + Technical Swiss + Glassmorphism stylesheet
-- `static/app.js` — interactive frontend state, audio/mic recording, shell, consequences & history client
+- `static/app.js` + `static/js/{api,voice,terminal,history}.js` — modular vanilla ES frontend client (session sync, focus toggles, audio/mic recording, consequences & history)
 - `test_game.py` — unit & HTTP server integration tests

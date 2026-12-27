@@ -1,42 +1,34 @@
-const $ = id => document.getElementById(id);
-const MAX_RECORD_SECONDS = 28;
-const SCENARIO_IDS = ["pool", "slow", "cache", "retry", "oom"];
-const CORE_SKILLS = [
-  { id: "pool", label: "Connection Leaks", topic: "Checkout connection pool leak" },
-  { id: "slow", label: "SQL Indexing", topic: "Postgres slow query unindexed table" },
-  { id: "cache", label: "Cache Keys", topic: "Redis shared cache key collision" },
-  { id: "retry", label: "Retry Storms", topic: "Payment gateway retry storm 429" },
-  { id: "oom", label: "Memory Leaks", topic: "Unbounded in-memory buffer OOMKilled" },
-];
-const RUNS_KEY = "blackbox_runs_v1";
-const MASTERY_KEY = "blackbox_mastery_v1";
+import { $, createSessionId, getJson, post } from "./js/api.js";
+import {
+  CORE_SKILLS,
+  SCENARIO_IDS,
+  clearAllHistory,
+  getLocalHistory,
+  pickRecommendedNext,
+  recordCompletedRun,
+  recordMastery,
+  renderHistoryPanel,
+  syncHistoryFromServer,
+} from "./js/history.js";
+import { fmtTime, renderFixes, renderLinesInto, shellText } from "./js/terminal.js";
+import {
+  addMessage,
+  playAudio,
+  replayLastAudio,
+  resetAudioState,
+  speakerName,
+  stopAudio,
+  toggleMic,
+} from "./js/voice.js";
 
+let sessionId = createSessionId();
 let level = 0, isCustomRun = false, customTopic = "", total = 5;
 let hints = 0, hintsLeft = 0, totalHints = 0, wrong = 0, incidentWrong = 0, score = 0;
 let selectedFix = 0, seen = new Set(), history = [], shellLog = [], rubrics = [];
 let currentKind = "", currentText = "", translatedText = "", showingTranslation = false, currentCallText = "";
-let serviceHealth = 48, errorRate = 62, extraLogs = [], dynamicMetrics = "", currentTitle = "";
+let serviceHealth = 48, errorRate = 62, currentTitle = "";
 let timelineEvents = [], decisionLog = [], interviewFeedbacks = [], pendingScenario = null;
-let busy = false, shiftStart = 0, clockTimer = null, slaTicks = 0;
-let activeAudio = null, lastAudio = null, debriefAudio = null;
-let recorder = null, recordTimer = null, recordTarget = null;
-
-async function post(url, body) {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Request failed");
-  return data;
-}
-
-function fmtTime(sec) {
-  const m = String(Math.floor(sec / 60)).padStart(2, "0");
-  const s = String(sec % 60).padStart(2, "0");
-  return `${m}:${s}`;
-}
+let busy = false, shiftStart = 0, clockTimer = null, slaTicks = 0, debriefAudio = null;
 
 function elapsedSec() {
   return shiftStart ? Math.max(0, Math.floor((Date.now() - shiftStart) / 1000)) : 0;
@@ -44,6 +36,34 @@ function elapsedSec() {
 
 function logTimeline(event) {
   timelineEvents.push({ time: fmtTime(elapsedSec()), event });
+}
+
+function updateHealthUI() {
+  $("healthLabel").textContent = `HEALTH ${serviceHealth}%`;
+  $("errLabel").textContent = `ERR ${errorRate}%`;
+  const fill = $("healthFill");
+  fill.style.width = `${serviceHealth}%`;
+  fill.style.background = serviceHealth >= 75 ? "var(--green)" : serviceHealth >= 40 ? "var(--amber)" : "var(--red)";
+}
+
+function mutateHealth(hDelta, eDelta) {
+  serviceHealth = Math.max(5, Math.min(100, serviceHealth + hDelta));
+  errorRate = Math.max(0, Math.min(99, errorRate + eDelta));
+  updateHealthUI();
+}
+
+function applyServerState(state) {
+  if (!state || typeof state !== "object") return;
+  if (typeof state.health === "number") serviceHealth = state.health;
+  if (typeof state.error_rate === "number") errorRate = state.error_rate;
+  updateHealthUI();
+  if (currentKind === "logs" && typeof state.logs === "string") {
+    currentText = state.logs;
+    if (!showingTranslation) renderLinesInto($("out"), currentText, "logs");
+  } else if (currentKind === "metrics" && typeof state.metrics === "string") {
+    currentText = state.metrics;
+    if (!showingTranslation) renderLinesInto($("out"), currentText, "metrics");
+  }
 }
 
 function startClock() {
@@ -56,18 +76,18 @@ function startClock() {
     $("clock").textContent = fmtTime(sec);
     if (!$("game").hidden && $("defensePane").hidden && sec > 0 && Math.floor(sec / 15) > slaTicks) {
       slaTicks = Math.floor(sec / 15);
-      mutateHealth(-3, 2);
+      post("/tick", { level, session_id: sessionId, sla_ticks: slaTicks })
+        .then(r => applyServerState(r.state))
+        .catch(() => mutateHealth(-3, 2));
     }
   }, 1000);
 }
 
 function stopClock() {
-  if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
-}
-
-function speakerName() {
-  const s = ($("speaker").value || "ishita_enhi_companion").split("_")[0];
-  return s.charAt(0).toUpperCase() + s.slice(1);
+  if (clockTimer) {
+    clearInterval(clockTimer);
+    clockTimer = null;
+  }
 }
 
 function translateTarget() {
@@ -100,107 +120,16 @@ function setGlobalErr(text = "") {
   $("globalErr").textContent = text;
 }
 
-function updateHealthUI() {
-  $("healthLabel").textContent = `HEALTH ${serviceHealth}%`;
-  $("errLabel").textContent = `ERR ${errorRate}%`;
-  const fill = $("healthFill");
-  fill.style.width = `${serviceHealth}%`;
-  fill.style.background = serviceHealth >= 75 ? "var(--green)" : serviceHealth >= 40 ? "var(--amber)" : "var(--red)";
-}
-
-function mutateHealth(hDelta, eDelta) {
-  serviceHealth = Math.max(5, Math.min(100, serviceHealth + hDelta));
-  errorRate = Math.max(0, Math.min(99, errorRate + eDelta));
-  updateHealthUI();
-}
-
-function playAudio(b64) {
-  if (activeAudio) { activeAudio.pause(); activeAudio = null; }
-  $("wave").classList.remove("speaking");
-  if (!b64) return;
-  lastAudio = b64;
-  $("replay").hidden = false;
-  activeAudio = new Audio("data:audio/wav;base64," + b64);
-  activeAudio.onplay = () => $("wave").classList.add("speaking");
-  activeAudio.onended = () => $("wave").classList.remove("speaking");
-  activeAudio.onpause = () => $("wave").classList.remove("speaking");
-  activeAudio.play().catch(() => $("wave").classList.remove("speaking"));
-}
-
-function addMessage(role, label, text, audioB64 = null, kind = "", autoplay = true) {
-  const item = document.createElement("div");
-  item.className = `msg ${role} ${kind}`.trim();
-  const meta = document.createElement("div");
-  meta.className = "msg-meta";
-  const who = document.createElement("span");
-  who.textContent = label;
-  meta.appendChild(who);
-  if (audioB64) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.textContent = "Play";
-    btn.onclick = () => playAudio(audioB64);
-    meta.appendChild(btn);
-  }
-  const body = document.createElement("div");
-  body.textContent = text;
-  item.append(meta, body);
-  $("feed").appendChild(item);
-  $("feed").scrollTop = $("feed").scrollHeight;
-  if (audioB64 && autoplay) playAudio(audioB64);
-}
-
-function renderLinesInto(container, text, kind) {
-  container.replaceChildren();
-  String(text || "").split("\n").forEach((line, idx) => {
-    const row = document.createElement("div");
-    row.className = "line-row";
-    row.style.animationDelay = `${Math.min(idx * 22, 220)}ms`;
-    const num = document.createElement("span");
-    num.className = "line-num";
-    num.textContent = String(idx + 1).padStart(2, "0");
-    const span = document.createElement("span");
-    span.className = "line-txt";
-    if (line.startsWith("$ ")) span.classList.add("cmd");
-    else if (kind === "logs" || kind === "shell") {
-      if (line.includes("ERROR") || line.includes("FATAL") || line.includes("503") || line.includes("CRIT")) span.classList.add("err");
-      else if (line.includes("WARN")) span.classList.add("warn");
-      else if (line.includes("INFO") || line.includes("200")) span.classList.add("info");
-    }
-    span.textContent = line;
-    row.append(num, span);
-    container.appendChild(row);
-  });
-  container.scrollTop = container.scrollHeight;
-}
-
-function shellText() {
-  return shellLog.map(item => `$ ${item.command}\n${item.output}`).join("\n\n");
-}
-
-function renderFixes(fixes) {
-  selectedFix = 0;
-  const labels = ["A", "B", "C", "D"];
-  $("fixList").replaceChildren(
-    ...fixes.map((text, idx) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "fix-card";
-      btn.setAttribute("role", "radio");
-      btn.setAttribute("aria-checked", idx === 0 ? "true" : "false");
-      const k = document.createElement("span");
-      k.className = "fix-key";
-      k.textContent = labels[idx] || String(idx + 1);
-      const t = document.createElement("span");
-      t.textContent = text;
-      btn.append(k, t);
-      btn.onclick = () => {
-        selectedFix = idx;
-        [...$("fixList").children].forEach((el, j) => el.setAttribute("aria-checked", j === idx ? "true" : "false"));
-      };
-      return btn;
-    })
-  );
+function setFocusMode(mode = null) {
+  const gameEl = $("game");
+  const isTel = mode === "telemetry" && !gameEl.classList.contains("focus-telemetry");
+  const isTerm = mode === "terminal" && !gameEl.classList.contains("focus-terminal");
+  gameEl.classList.toggle("focus-telemetry", isTel);
+  gameEl.classList.toggle("focus-terminal", isTerm);
+  $("expandTelemetry").setAttribute("aria-pressed", String(isTel));
+  $("expandTelemetry").textContent = isTel ? "Collapse" : "Expand";
+  $("expandTerminal").setAttribute("aria-pressed", String(isTerm));
+  $("expandTerminal").textContent = isTerm ? "Collapse" : "Expand";
 }
 
 function updateHud(completed = isCustomRun ? 0 : level) {
@@ -243,100 +172,6 @@ function setBusy(state) {
   $("hint").disabled = state || hintsLeft <= 0;
 }
 
-function loadStore(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function saveStore(key, val) {
-  try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
-}
-
-function recordMastery(skillId, label, clean) {
-  const m = loadStore(MASTERY_KEY, {});
-  const cur = m[skillId] || { label, attempts: 0, clean: 0 };
-  cur.label = label;
-  cur.attempts += 1;
-  if (clean) cur.clean += 1;
-  m[skillId] = cur;
-  saveStore(MASTERY_KEY, m);
-}
-
-function renderHistoryPanel() {
-  const runs = loadStore(RUNS_KEY, []);
-  const mastery = loadStore(MASTERY_KEY, {});
-  $("historySummary").textContent = `${runs.length} Run${runs.length === 1 ? "" : "s"}`;
-  $("clearHistoryBtn").hidden = runs.length === 0 && Object.keys(mastery).length === 0;
-  $("kpiRuns").textContent = String(runs.length);
-  $("kpiBest").textContent = String(runs.reduce((mx, r) => Math.max(mx, Number(r.score || 0)), 0));
-  const masteryEntries = Object.values(mastery);
-  const totalAttempts = masteryEntries.reduce((s, e) => s + (e.attempts || 0), 0);
-  const totalClean = masteryEntries.reduce((s, e) => s + (e.clean || 0), 0);
-  $("kpiClean").textContent = totalAttempts ? `${Math.round((totalClean / totalAttempts) * 100)}%` : "0%";
-  const latestWithVerdict = runs.find(r => r.verdict);
-  $("kpiReadiness").textContent = latestWithVerdict ? latestWithVerdict.verdict : "—";
-
-  const extraSkills = Object.entries(mastery)
-    .filter(([id]) => !CORE_SKILLS.some(c => c.id === id))
-    .map(([id, info]) => ({ id, label: info.label }));
-  const allSkills = [...CORE_SKILLS, ...extraSkills];
-
-  $("masteryList").replaceChildren(
-    ...allSkills.map(sk => {
-      const info = mastery[sk.id];
-      const tag = document.createElement("span");
-      tag.className = "mastery-tag";
-      if (info && info.clean > 0) {
-        tag.classList.add("ok");
-        tag.textContent = `${sk.label} (${info.clean}/${info.attempts})`;
-      } else if (info && info.attempts > 0) {
-        tag.classList.add("warn");
-        tag.textContent = `${sk.label} (0/${info.attempts})`;
-      } else {
-        tag.textContent = sk.label;
-      }
-      return tag;
-    })
-  );
-
-  const body = $("historyBody");
-  if (!runs.length) {
-    const empty = document.createElement("div");
-    empty.style.cssText = "color:var(--muted);font-size:0.84rem";
-    empty.textContent = "Complete an incident shift or custom drill to track your engineering performance history.";
-    body.replaceChildren(empty);
-    return;
-  }
-
-  const tbl = document.createElement("table");
-  tbl.className = "data-table";
-  const thead = document.createElement("thead");
-  const hr = document.createElement("tr");
-  ["Time", "Scenario", "Grade", "Score", "Duration", "Fails", "Readiness"].forEach(h => {
-    const th = document.createElement("th");
-    th.textContent = h;
-    hr.appendChild(th);
-  });
-  thead.appendChild(hr);
-  const tbody = document.createElement("tbody");
-  runs.slice(0, 5).forEach(r => {
-    const tr = document.createElement("tr");
-    const when = new Date(r.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    [when, r.topic, r.grade, String(r.score), fmtTime(r.elapsed_s), String(r.wrong), r.verdict || "—"].forEach(v => {
-      const td = document.createElement("td");
-      td.textContent = v;
-      tr.appendChild(td);
-    });
-    tbody.appendChild(tr);
-  });
-  tbl.append(thead, tbody);
-  body.replaceChildren(tbl);
-}
-
 function enterIncidentUI(s, playCallAudio = true) {
   total = s.total;
   level = s.level;
@@ -346,18 +181,16 @@ function enterIncidentUI(s, playCallAudio = true) {
   seen.clear();
   history = [];
   shellLog = [];
-  extraLogs = [];
-  dynamicMetrics = "";
   currentKind = "";
   currentText = "";
   translatedText = "";
   showingTranslation = false;
-  serviceHealth = 48;
-  errorRate = 62;
+  serviceHealth = s.state?.health ?? 48;
+  errorRate = s.state?.error_rate ?? 62;
   updateHealthUI();
   currentTitle = s.title || "";
-  lastAudio = null;
-  $("replay").hidden = true;
+  resetAudioState();
+  setFocusMode(null);
   $("pager").hidden = true;
   $("debrief").hidden = true;
   $("callModal").hidden = true;
@@ -383,7 +216,7 @@ function enterIncidentUI(s, playCallAudio = true) {
   shPh.textContent = "$ run diagnostic commands to probe live system state...";
   $("shellOut").replaceChildren(shPh);
   currentCallText = s.text || "";
-  renderFixes(s.fixes);
+  renderFixes(s.fixes, idx => { selectedFix = idx; });
   updateHud(isCustomRun ? 0 : level);
   updateHintControls();
   updateTranslateBtn();
@@ -404,8 +237,7 @@ function showIncomingCallModal(s) {
 
 async function checkHealth() {
   try {
-    const res = await fetch("/health");
-    const data = await res.json();
+    const data = await getJson("/health");
     if (Array.isArray(data.languages)) {
       const current = $("lang").value;
       $("lang").replaceChildren(...data.languages.map(l => new Option(l.name, l.code)));
@@ -438,7 +270,7 @@ async function loadBuiltIn(idx, withIncomingModal = false) {
   $("start").textContent = "Connecting...";
   setGlobalErr("");
   try {
-    const s = await post("/start", { level: idx, lang: $("lang").value, speaker: $("speaker").value });
+    const s = await post("/start", { level: idx, session_id: sessionId, lang: $("lang").value, speaker: $("speaker").value });
     if (withIncomingModal) showIncomingCallModal(s);
     else enterIncidentUI(s, true);
   } catch (err) {
@@ -456,6 +288,7 @@ async function launchCustom(topic) {
   setBusy(true);
   $("genBtn").textContent = "Generating...";
   setGlobalErr("");
+  sessionId = createSessionId();
   isCustomRun = true;
   customTopic = clean;
   wrong = 0; totalHints = 0; score = 0; rubrics = [];
@@ -465,6 +298,7 @@ async function launchCustom(topic) {
     const s = await post("/generate", {
       topic: clean,
       seniority: $("seniority").value,
+      session_id: sessionId,
       lang: $("lang").value,
       speaker: $("speaker").value,
     });
@@ -480,9 +314,9 @@ async function launchCustom(topic) {
 
 function goHome() {
   stopClock();
+  stopAudio();
   pendingScenario = null;
-  if (activeAudio) { activeAudio.pause(); activeAudio = null; }
-  $("wave").classList.remove("speaking");
+  setFocusMode(null);
   $("callModal").hidden = true;
   $("game").hidden = true;
   $("debrief").hidden = true;
@@ -502,15 +336,6 @@ function computeAvgRubric() {
   return { diagnosis: d, production_safety: s, communication: c, verdict };
 }
 
-function pickRecommendedNext() {
-  const mastery = loadStore(MASTERY_KEY, {});
-  const weak = CORE_SKILLS.find(sk => {
-    const m = mastery[sk.id];
-    return !m || m.clean === 0;
-  });
-  return weak || { label: "Staff Kubernetes CrashLoopBackOff", topic: "Kubernetes CrashLoopBackOff" };
-}
-
 async function showDebrief() {
   stopClock();
   updateHud(isCustomRun ? 1 : total);
@@ -519,25 +344,27 @@ async function showDebrief() {
   const grade = wrong === 0 && totalHints <= 2 ? "S" : wrong <= 2 ? "A" : "B";
   const avgRubric = computeAvgRubric();
 
-  const existingRuns = loadStore(RUNS_KEY, []);
+  const { runs: existingRuns } = getLocalHistory();
   const prevBest = existingRuns.reduce((mx, r) => Math.max(mx, Number(r.score || 0)), 0);
   $("personalBestBadge").hidden = !(score > prevBest);
-  const runEntry = {
+  const customCat = `custom_${customTopic.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
+  await recordCompletedRun({
     id: Date.now(),
     ts: Date.now(),
     mode: avgRubric ? "interview" : (isCustomRun ? "custom" : "shift"),
+    category: isCustomRun ? customCat : "shift",
     topic: isCustomRun ? customTopic : "5-Incident Shift",
     grade,
     score,
     elapsed_s: elapsed,
     hints: totalHints,
     wrong,
+    solved: solvedCount,
     verdict: avgRubric ? avgRubric.verdict : "",
     rubric: avgRubric,
-  };
-  saveStore(RUNS_KEY, [runEntry, ...existingRuns].slice(0, 25));
-  renderHistoryPanel();
+  });
 
+  setFocusMode(null);
   $("game").hidden = true;
   $("debrief").hidden = false;
   $("beacon").className = "state-dot recovered";
@@ -625,6 +452,7 @@ async function showDebrief() {
 }
 
 $("start").onclick = () => {
+  sessionId = createSessionId();
   isCustomRun = false; customTopic = "";
   level = 0; wrong = 0; totalHints = 0; score = 0; rubrics = [];
   timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
@@ -648,11 +476,14 @@ document.querySelectorAll("[data-topic]").forEach(btn => {
 
 $("backLabHud").onclick = goHome;
 $("backLabEnd").onclick = goHome;
-$("replay").onclick = () => playAudio(lastAudio);
+$("replay").onclick = replayLastAudio;
 $("replayDebrief").onclick = () => playAudio(debriefAudio);
+$("expandTelemetry").onclick = () => setFocusMode("telemetry");
+$("expandTerminal").onclick = () => setFocusMode("terminal");
 
 document.querySelectorAll("[data-pane]").forEach(btn => {
   btn.onclick = () => {
+    setFocusMode(null);
     const target = btn.dataset.pane;
     document.querySelectorAll("[data-pane]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.pane === target)));
     ["paneTelemetry", "paneTerminal", "paneBridge"].forEach(id => {
@@ -669,20 +500,14 @@ document.querySelectorAll("[data-k]").forEach(btn => {
     seen.add(kind);
     logTimeline(`Inspected ${kind}`);
     try {
-      let text;
-      if (kind === "metrics" && dynamicMetrics) {
-        text = dynamicMetrics;
-      } else {
-        const r = await post("/evidence", { level, kind });
-        text = r.text;
-        if (kind === "logs" && extraLogs.length) text += "\n" + extraLogs.join("\n");
-      }
+      const r = await post("/evidence", { level, kind, session_id: sessionId });
+      applyServerState(r.state);
       currentKind = kind;
-      currentText = text;
+      currentText = r.text;
       translatedText = "";
       showingTranslation = false;
       updateTranslateBtn();
-      renderLinesInto($("out"), text, kind);
+      renderLinesInto($("out"), r.text, kind);
     } catch (err) {
       setResult(err.message, "err");
     }
@@ -696,17 +521,12 @@ async function runShellCommand(cmd) {
   setBusy(true);
   $("execBtn").textContent = "...";
   try {
-    const r = await post("/exec", {
-      level,
-      command: clean,
-      history: shellLog,
-      extra_logs: extraLogs.join("\n"),
-      current_metrics: dynamicMetrics,
-    });
+    const r = await post("/exec", { level, session_id: sessionId, command: clean, history: shellLog });
+    applyServerState(r.state);
     shellLog.push({ command: r.command, output: r.output });
     seen.add("shell");
     logTimeline(`CLI: ${r.command}`);
-    renderLinesInto($("shellOut"), shellText(), "shell");
+    renderLinesInto($("shellOut"), shellText(shellLog), "shell");
   } catch (err) {
     setResult(err.message || "Shell command failed.", "err");
   } finally {
@@ -757,14 +577,14 @@ async function askTeammate(question, overrideLang = null) {
   try {
     const r = await post("/ask", {
       level,
+      session_id: sessionId,
       question: q,
       lang: overrideLang || $("lang").value,
       auto_lang: !overrideLang && $("autoMic").checked,
       speaker: $("speaker").value,
       history,
-      extra_logs: extraLogs.join("\n"),
-      current_metrics: dynamicMetrics,
     });
+    applyServerState(r.state);
     history.push({ role: "user", content: q }, { role: "assistant", content: r.text });
     const badge = r.lang && r.lang !== $("lang").value ? `${speakerName()} · ${r.lang}` : speakerName();
     addMessage("teammate", badge, r.text, r.audio);
@@ -825,6 +645,7 @@ $("apply").onclick = async () => {
   try {
     const r = await post("/fix", {
       level,
+      session_id: sessionId,
       fix: selectedFix,
       reason: $("reason").value,
       lang: $("lang").value,
@@ -837,46 +658,40 @@ $("apply").onclick = async () => {
         const c = r.consequence;
         logTimeline(`Wrong deploy: ${chosenLabel}`);
         decisionLog.push({ ok: false, text: `${chosenLabel} → ${c?.reaction || "outage persisted"}` });
-        if (c) {
-          mutateHealth(c.health_delta || -15, c.error_delta || 14);
-          if (c.log) extraLogs.push(c.log);
-          if (c.metrics) dynamicMetrics = c.metrics;
-          if (currentKind === "logs") {
-            showingTranslation = false; translatedText = ""; updateTranslateBtn();
-            currentText = (currentText ? currentText + "\n" : "") + (c.log || "");
-            renderLinesInto($("out"), currentText, "logs");
-          } else if (currentKind === "metrics" && dynamicMetrics) {
-            showingTranslation = false; translatedText = ""; updateTranslateBtn();
-            currentText = dynamicMetrics;
-            renderLinesInto($("out"), currentText, "metrics");
-          }
-          if (c.reaction) {
-            addMessage("teammate", `${speakerName()} · Alert`, c.reaction, null, "alert");
-            history.push({ role: "assistant", content: c.reaction });
-          }
-          setResult(c.reaction || "Deploy worsened production state.", "err");
-        } else {
-          setResult("Production still failing.", "err");
+        if (r.state) {
+          showingTranslation = false;
+          translatedText = "";
+          updateTranslateBtn();
+          applyServerState(r.state);
         }
+        if (c?.reaction) {
+          addMessage("teammate", `${speakerName()} · Alert`, c.reaction, null, "alert");
+          history.push({ role: "assistant", content: c.reaction });
+        }
+        setResult(c?.reaction || "Deploy worsened production state.", "err");
       } else {
         setResult(r.feedback ? `Right fix — ${r.feedback}` : "Right fix. Explain the root cause clearly.", "err");
       }
       return;
     }
 
-    serviceHealth = 100;
-    errorRate = 0;
-    updateHealthUI();
+    if (r.state) {
+      applyServerState(r.state);
+    } else {
+      serviceHealth = 100;
+      errorRate = 0;
+      updateHealthUI();
+    }
     $("sevBadge").className = "sev-badge recovered";
     $("beacon").className = "state-dot recovered";
     logTimeline(`Mitigated ${currentTitle}`);
     decisionLog.push({ ok: true, text: `${chosenLabel} — ${$("reason").value.trim()}` });
-    const skillId = isCustomRun ? `custom_${customTopic.toLowerCase().replace(/[^a-z0-9]+/g, "_")}` : (SCENARIO_IDS[level] || String(level));
-    const skillLabel = isCustomRun ? customTopic : (CORE_SKILLS[level]?.label || currentTitle);
-    recordMastery(skillId, skillLabel, incidentWrong === 0 && hints === 0);
     const gained = Math.max(250, 1000 - hints * 150 - incidentWrong * 75);
     score += gained;
     updateHud();
+    const skillId = isCustomRun ? `custom_${customTopic.toLowerCase().replace(/[^a-z0-9]+/g, "_")}` : (SCENARIO_IDS[level] || String(level));
+    const skillLabel = isCustomRun ? customTopic : (CORE_SKILLS[level]?.label || currentTitle);
+    await recordMastery(skillId, skillLabel, incidentWrong === 0 && hints === 0, gained);
     const note = `Mitigated (+${gained} pts).` + (r.feedback ? ` ${r.feedback}` : "");
 
     if ($("interviewMode").checked) {
@@ -935,93 +750,14 @@ $("submitDefense").onclick = async () => {
   }
 };
 
-function stopRecordTimer() {
-  if (recordTimer) { clearInterval(recordTimer); recordTimer = null; }
-}
-
-function resetRecLabels() {
-  $("recReason").textContent = "Speak";
-  $("recDefense").textContent = "Speak Defense";
-  $("recAsk").textContent = "Mic";
-  [$("recReason"), $("recDefense"), $("recAsk")].forEach(b => {
-    b.classList.remove("recording");
-    b.disabled = false;
-  });
-}
-
-async function toggleMic(target) {
-  if (recorder?.state === "recording") {
-    stopRecordTimer();
-    recorder.stop();
-    return;
-  }
-  recordTarget = target;
-  const map = { ask: $("recAsk"), reason: $("recReason"), defense: $("recDefense") };
-  const btn = map[target];
-  Object.values(map).forEach(el => { if (el !== btn) el.disabled = true; });
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const parts = [];
-    recorder = new MediaRecorder(stream);
-    recorder.ondataavailable = e => { if (e.data && e.data.size > 0) parts.push(e.data); };
-    recorder.onstop = async () => {
-      stopRecordTimer();
-      stream.getTracks().forEach(t => t.stop());
-      const mime = recorder.mimeType || "audio/webm";
-      const blob = new Blob(parts, { type: mime });
-      if (!blob.size) {
-        resetRecLabels();
-        return setResult("No audio captured.", "err");
-      }
-      btn.disabled = true;
-      btn.classList.remove("recording");
-      btn.textContent = "...";
-      try {
-        const lang = encodeURIComponent($("autoMic").checked ? "unknown" : $("lang").value);
-        const res = await fetch(`/transcribe?lang=${lang}&level=${encodeURIComponent(level)}`, {
-          method: "POST",
-          headers: { "Content-Type": mime },
-          body: blob,
-        });
-        const r = await res.json().catch(() => ({}));
-        if (!res.ok || !r.text) {
-          setResult(r.error || "Could not transcribe audio.", "err");
-        } else if (recordTarget === "ask") {
-          $("askInput").value = r.text;
-          resetRecLabels();
-          await askTeammate(r.text, r.detected_lang || null);
-          return;
-        } else if (recordTarget === "defense") {
-          $("defenseInput").value = r.text;
-          setResult(r.detected_name ? `Detected ${r.detected_name} speech.` : "");
-        } else {
-          $("reason").value = r.text;
-          setResult(r.detected_name ? `Detected ${r.detected_name} speech.` : "");
-        }
-      } catch {
-        setResult("Transcription failed.", "err");
-      } finally {
-        resetRecLabels();
-      }
-    };
-    let secs = 0;
-    recorder.start();
-    btn.classList.add("recording");
-    btn.textContent = target === "ask" ? "Stop 0s" : `Stop (${secs}/${MAX_RECORD_SECONDS}s)`;
-    recordTimer = setInterval(() => {
-      secs++;
-      btn.textContent = target === "ask" ? `Stop ${secs}s` : `Stop (${secs}/${MAX_RECORD_SECONDS}s)`;
-      if (secs >= MAX_RECORD_SECONDS && recorder?.state === "recording") recorder.stop();
-    }, 1000);
-  } catch {
-    resetRecLabels();
-    setResult("Microphone unavailable.", "err");
-  }
-}
-
-$("recReason").onclick = () => toggleMic("reason");
-$("recDefense").onclick = () => toggleMic("defense");
-$("recAsk").onclick = () => toggleMic("ask");
+const micOpts = {
+  getLevel: () => level,
+  onResult: (msg, kind = "") => setResult(msg, kind),
+  onAskTranscript: (txt, lang) => askTeammate(txt, lang),
+};
+$("recReason").onclick = () => toggleMic("reason", micOpts);
+$("recDefense").onclick = () => toggleMic("defense", micOpts);
+$("recAsk").onclick = () => toggleMic("ask", micOpts);
 
 $("copyReport").onclick = async () => {
   const avg = computeAvgRubric();
@@ -1043,6 +779,7 @@ $("copyReport").onclick = async () => {
 };
 
 $("restart").onclick = () => {
+  sessionId = createSessionId();
   isCustomRun = false; customTopic = "";
   level = 0; wrong = 0; totalHints = 0; score = 0; rubrics = [];
   timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
@@ -1060,9 +797,8 @@ $("lang").onchange = () => {
   }
 };
 $("speaker").onchange = () => { if (!$("game").hidden) updateHud(); };
-$("clearHistoryBtn").onclick = () => {
-  try { localStorage.removeItem(RUNS_KEY); localStorage.removeItem(MASTERY_KEY); } catch {}
-  renderHistoryPanel();
-};
+$("clearHistoryBtn").onclick = () => clearAllHistory();
+
 renderHistoryPanel();
+syncHistoryFromServer();
 checkHealth();

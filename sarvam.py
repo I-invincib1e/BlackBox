@@ -358,9 +358,10 @@ def translate(text, target_language_code, source_language_code="auto", mode="cod
     return out.get("translated_text", "").strip()
 
 
-def fix_consequence(scenario, fix_text, language="English"):
+def fix_consequence(scenario, fix_text, language="English", current_metrics=""):
     """Simulate realistic system degradation & teammate reaction after a wrong deploy."""
     ev = scenario["evidence"]
+    metrics_line = current_metrics.strip() if current_metrics and current_metrics.strip() else ev["metrics"]
     system = (
         "An on-call engineer just deployed an INCORRECT fix during a live outage. "
         "Generate the immediate realistic system side effect in JSON:\n"
@@ -371,7 +372,7 @@ def fix_consequence(scenario, fix_text, language="English"):
     )
     user = (
         f"Service: {scenario.get('service', 'prod-api')} ({scenario['title']})\n"
-        f"Current metrics: {ev['metrics']}\n"
+        f"Current metrics: {metrics_line}\n"
         f"Code:\n{ev['code']}\n"
         f"Wrong fix deployed: {fix_text}"
     )

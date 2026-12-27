@@ -22,6 +22,10 @@
       "Trace what happens to the connection when the cart is empty."
     ],
     "keywords": ["connection", "return", "leak", "finally", "pool"],
+    "mechanism_groups": [
+      ["connection", "connections", "conn", "pool", "db", "database"],
+      ["return", "returned", "returning", "put", "leak", "leaks", "leaked", "leaking", "release", "released", "finally", "empty", "zero", "skip", "skipped", "skips", "never", "missing", "closed", "close"]
+    ],
     "keyterms": ["pool.get", "pool.put", "try finally", "empty cart", "connection leak", "deploy v42"],
     "consequences": {
       "0": {
@@ -63,6 +67,10 @@
       "Look at the query execution time versus the indexes listed on the orders table."
     ],
     "keywords": ["index", "slow", "email", "scan", "held"],
+    "mechanism_groups": [
+      ["index", "indexed", "indexes", "email", "orders", "query", "table", "sql"],
+      ["missing", "no", "lack", "lacks", "without", "unindexed", "scan", "scans", "scanning", "full", "slow", "held", "hold", "holding", "second", "seconds", "9.8", "10s", "4m", "million", "block", "blocking", "exhaust"]
+    ],
     "keyterms": ["orders.email", "SELECT", "4 million rows", "full table scan", "history"],
     "consequences": {
       "1": {
@@ -104,6 +112,10 @@
       "Look at how many keys exist in Redis and what key name get_profile passes to cache.get."
     ],
     "keywords": ["key", "user_id", "shared", "user", "overwrite"],
+    "mechanism_groups": [
+      ["cache", "cached", "redis", "key", "keys", "profile"],
+      ["user_id", "user", "users", "shared", "share", "same", "static", "global", "single", "collision", "overwrite", "leak", "another", "wrong", "everyone", "missing", "include", "per-user"]
+    ],
     "keyterms": ["get_profile", "req.user_id", "cache.get", "cache.set", "Redis", "TTL"],
     "consequences": {
       "0": {
@@ -145,6 +157,10 @@
       "Compare inbound checkout traffic with outbound gateway calls and look at the loop condition."
     ],
     "keywords": ["loop", "while", "backoff", "cap", "flood", "retry", "limit"],
+    "mechanism_groups": [
+      ["retry", "retries", "retrying", "loop", "while", "gateway", "charge", "outbound"],
+      ["infinite", "true", "unbounded", "forever", "without", "no", "missing", "backoff", "cap", "limit", "flood", "flooding", "storm", "429", "amplify", "amplifying", "640", "rate"]
+    ],
     "keyterms": ["while True", "gateway.post", "429", "Too Many Requests", "exponential backoff", "retry cap"],
     "consequences": {
       "1": {
@@ -184,6 +200,10 @@
     "answer": 1,
     "hints": [],
     "keywords": ["buffer", "memory", "oom", "unbounded", "flush", "append", "grow"],
+    "mechanism_groups": [
+      ["buffer", "audit_buffer", "audit", "list", "array", "memory", "heap", "ram"],
+      ["append", "appends", "appending", "unbounded", "never", "cleared", "flush", "flushed", "stream", "grow", "grows", "growing", "linearly", "climbs", "oom", "oomkilled", "137", "leak", "full", "exhaust"]
+    ],
     "keyterms": ["AUDIT_BUFFER", "exit code 137", "OOMKilled", "raw_bytes", "flush", "memory leak"],
     "consequences": {
       "0": {

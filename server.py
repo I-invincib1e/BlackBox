@@ -50,6 +50,18 @@ def _level_field(data):
     return ref
 
 
+def _session_field(data):
+    sid = data.get("session_id")
+    return game.DEFAULT_SESSION_ID if sid is None else (str(sid).strip()[:64] or game.DEFAULT_SESSION_ID)
+
+
+def _client_field(data=None, qs=None):
+    cid = data.get("client_id") if isinstance(data, dict) else None
+    if not cid and qs:
+        cid = qs.get("client_id", [None])[0]
+    return str(cid or "default").strip()[:64] or "default"
+
+
 def _lang_field(data, key="lang", required=True):
     lang = data.get(key)
     if lang is None and not required:
@@ -92,18 +104,21 @@ class BlackBoxServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
     def send(self, data, kind="application/json", status=200):
         body = data if isinstance(data, bytes) else json.dumps(data).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
-        if body:
-            self.wfile.write(body)
+        self.wfile.write(body)
 
     def do_GET(self):
-        path = urlsplit(self.path).path
+        parsed = urlsplit(self.path)
+        path = parsed.path
         if path == "/":
             self.send(PAGE.read_bytes(), "text/html; charset=utf-8")
         elif path == "/health":
@@ -116,6 +131,9 @@ class Handler(BaseHTTPRequestHandler):
                     "seniorities": list(SENIORITIES),
                 }
             )
+        elif path == "/history":
+            qs = parse_qs(parsed.query)
+            self.send(game.get_history(_client_field(qs=qs)))
         elif path == "/favicon.ico":
             self.send(b"", "image/x-icon", status=204)
         elif path.startswith("/static/"):
@@ -127,6 +145,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send(target.read_bytes(), kind)
         else:
             self.send({"error": "not found"}, status=404)
+
+    def do_DELETE(self):
+        parsed = urlsplit(self.path)
+        if parsed.path == "/history":
+            qs = parse_qs(parsed.query)
+            return self.send(game.clear_history(_client_field(qs=qs)))
+        self.send({"error": "not found"}, status=404)
 
     def do_POST(self):
         parsed = urlsplit(self.path)
@@ -190,8 +215,14 @@ class Handler(BaseHTTPRequestHandler):
                 level = _level_field(d)
                 lang = _lang_field(d)
                 speaker = _speaker_field(d)
+                session_id = _session_field(d)
+                state = game.init_session(level, session_id=session_id)
                 s = game.public(level)
-                return self.send(s | voice(s["call"], lang, speaker=speaker) | {"sarvam": sarvam.has_key()})
+                return self.send(
+                    s
+                    | voice(s["call"], lang, speaker=speaker)
+                    | {"sarvam": sarvam.has_key(), "state": state}
+                )
             if path == "/generate":
                 if not sarvam.has_key():
                     return self.send({"error": "Custom incident generation requires SARVAM_API_KEY."}, status=503)
@@ -203,20 +234,34 @@ class Handler(BaseHTTPRequestHandler):
                     seniority = "Senior"
                 lang = _lang_field(d, required=False)
                 speaker = _speaker_field(d)
+                session_id = _session_field(d)
                 try:
                     raw_scen = sarvam.generate_scenario(topic.strip()[:120], seniority=seniority)
                     sid, scen = game.register_scenario(raw_scen)
                 except Exception as err:
                     print("Sarvam generate error:", err)
                     return self.send({"error": "Could not generate scenario for that topic. Try again."}, status=502)
+                state = game.init_session(sid, session_id=session_id)
                 s = game.public(sid)
-                return self.send(s | voice(scen["call"], lang, speaker=speaker) | {"sarvam": True})
+                return self.send(
+                    s
+                    | voice(scen["call"], lang, speaker=speaker)
+                    | {"sarvam": True, "state": state}
+                )
             if path == "/evidence":
                 level = _level_field(d)
                 kind = d.get("kind")
-                return self.send({"text": game.evidence(level, kind)})
+                session_id = _session_field(d)
+                state = game.get_session_state(level, session_id=session_id)
+                return self.send({"text": game.evidence(level, kind, session_id=session_id), "state": state})
+            if path == "/tick":
+                level = _level_field(d)
+                session_id = _session_field(d)
+                sla_ticks = _int_field(d, "sla_ticks")
+                return self.send({"state": game.tick_session(level, sla_ticks, session_id=session_id)})
             if path == "/exec":
                 level = _level_field(d)
+                session_id = _session_field(d)
                 cmd = d.get("command", "")
                 if not isinstance(cmd, str) or not cmd.strip():
                     raise ValueError("Command cannot be empty")
@@ -224,24 +269,30 @@ class Handler(BaseHTTPRequestHandler):
                 history = d.get("history", [])
                 if not isinstance(history, list):
                     history = []
-                extra_logs = str(d.get("extra_logs", ""))[:1200]
-                current_metrics = str(d.get("current_metrics", ""))[:300]
+                state = game.get_session_state(level, session_id=session_id)
                 if not sarvam.has_key():
-                    return self.send({"command": cmd, "output": game.offline_exec(level, cmd), "mode": "text"})
+                    return self.send(
+                        {
+                            "command": cmd,
+                            "output": game.offline_exec(level, cmd, session_id=session_id),
+                            "mode": "text",
+                            "state": state,
+                        }
+                    )
                 try:
                     output = sarvam.run_diagnostic(
                         game.get_scenario(level),
                         cmd,
                         history=history,
-                        extra_logs=extra_logs,
-                        current_metrics=current_metrics,
+                        extra_logs=state["extra_logs"],
+                        current_metrics=state["metrics"],
                     )
                     mode = "llm"
                 except Exception as err:
                     print("Sarvam exec error:", err)
-                    output = game.offline_exec(level, cmd)
+                    output = game.offline_exec(level, cmd, session_id=session_id)
                     mode = "text"
-                return self.send({"command": cmd, "output": output, "mode": mode})
+                return self.send({"command": cmd, "output": output, "mode": mode, "state": state})
             if path == "/hint":
                 level = _level_field(d)
                 used = _int_field(d, "used")
@@ -254,6 +305,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(payload | {"hints_left": game.hints_remaining(level, used + 1)})
             if path == "/ask":
                 level = _level_field(d)
+                session_id = _session_field(d)
                 lang = _lang_field(d, required=False)
                 speaker = _speaker_field(d)
                 question = d.get("question", "")
@@ -263,8 +315,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(history, list):
                     history = []
                 question = question.strip()[:MAX_TEXT_CHARS]
-                extra_logs = str(d.get("extra_logs", ""))[:1200]
-                current_metrics = str(d.get("current_metrics", ""))[:300]
+                state = game.get_session_state(level, session_id=session_id)
                 reply_lang = lang
                 if d.get("auto_lang") and sarvam.has_key():
                     try:
@@ -274,21 +325,24 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception as lid_err:
                         print("Sarvam LID warning:", lid_err)
                 if not sarvam.has_key():
-                    text = game.offline_teammate_reply(level, question)
-                    return self.send({"text": text, "audio": None, "mode": "text", "lang": reply_lang})
+                    text = game.offline_teammate_reply(level, question, session_id=session_id)
+                    return self.send({"text": text, "audio": None, "mode": "text", "lang": reply_lang, "state": state})
                 try:
                     answer_text = sarvam.reply(
                         game.get_scenario(level),
                         question,
                         LANGS[reply_lang],
                         history=history,
-                        extra_logs=extra_logs,
-                        current_metrics=current_metrics,
+                        extra_logs=state["extra_logs"],
+                        current_metrics=state["metrics"],
                     )
                 except Exception as err:
                     print("Sarvam reply error:", err)
-                    answer_text = game.offline_teammate_reply(level, question)
-                return self.send(voice(answer_text, reply_lang, speaker=speaker, rephrase=False) | {"lang": reply_lang})
+                    answer_text = game.offline_teammate_reply(level, question, session_id=session_id)
+                return self.send(
+                    voice(answer_text, reply_lang, speaker=speaker, rephrase=False)
+                    | {"lang": reply_lang, "state": state}
+                )
             if path == "/translate":
                 if not sarvam.has_key():
                     return self.send({"error": "Translation requires SARVAM_API_KEY."}, status=503)
@@ -310,6 +364,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send({"error": "Translation failed."}, status=502)
             if path == "/fix":
                 level = _level_field(d)
+                session_id = _session_field(d)
                 s = game.get_scenario(level)
                 fix = _int_field(d, "fix")
                 if not 0 <= fix < len(s["fixes"]):
@@ -319,6 +374,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Invalid reason")
                 reason = reason[:MAX_TEXT_CHARS]
                 lang = _lang_field(d, required=False)
+                state_before = game.get_session_state(level, session_id=session_id)
                 judge_fn = (
                     (lambda scen, fix_text, text: sarvam.judge(scen, fix_text, text, LANGS[lang]))
                     if sarvam.has_key()
@@ -326,8 +382,21 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 consequence_fn = None
                 if isinstance(level, str) and sarvam.has_key():
-                    consequence_fn = lambda scen, fix_text, _idx: sarvam.fix_consequence(scen, fix_text, LANGS[lang])
-                return self.send(game.check(level, fix, reason, judge=judge_fn, consequence=consequence_fn))
+                    consequence_fn = lambda scen, fix_text, _idx: sarvam.fix_consequence(
+                        scen, fix_text, LANGS[lang], current_metrics=state_before["metrics"]
+                    )
+                return self.send(
+                    game.check(
+                        level,
+                        fix,
+                        reason,
+                        judge=judge_fn,
+                        consequence=consequence_fn,
+                        session_id=session_id,
+                    )
+                )
+            if path == "/history":
+                return self.send(game.record_run(_client_field(data=d), d))
             if path == "/interview":
                 level = _level_field(d)
                 s = game.get_scenario(level)

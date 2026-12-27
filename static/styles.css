@@ -370,6 +370,29 @@
     grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr) minmax(0, 0.95fr);
     min-height: calc(100vh - 96px);
   }
+  .workspace.focus-telemetry .ws-grid,
+  .workspace.focus-terminal .ws-grid {
+    grid-template-columns: 1fr;
+  }
+  .workspace.focus-telemetry #paneTerminal,
+  .workspace.focus-telemetry #paneBridge,
+  .workspace.focus-terminal #paneTelemetry,
+  .workspace.focus-terminal #paneBridge {
+    display: none;
+  }
+  .workspace.focus-telemetry #paneTelemetry,
+  .workspace.focus-terminal #paneTerminal {
+    display: flex;
+    border-right: none;
+  }
+  .workspace.focus-telemetry .code-view {
+    min-height: 460px;
+    max-height: calc(100vh - 190px);
+  }
+  .workspace.focus-terminal .term-box {
+    min-height: 260px;
+    max-height: 440px;
+  }
   .pane {
     border-right: 1px solid var(--border);
     display: flex;

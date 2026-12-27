@@ -1,13 +1,34 @@
-"""Game rules. No network calls, so this is easy to test and explain."""
+"""Game rules, authoritative incident state, and stdlib SQLite persistence."""
 from collections import OrderedDict
+import contextlib
 import json
+import os
 from pathlib import Path
+import re
+import sqlite3
+import threading
+import time
 import uuid
 
 SCENARIOS = json.loads((Path(__file__).parent / "scenarios.json").read_text(encoding="utf-8"))
 EVIDENCE_KINDS = ("logs", "metrics", "code")
 MAX_CUSTOM_SCENARIOS = 200
 CUSTOM_SCENARIOS = OrderedDict()
+
+DEFAULT_HEALTH = 48
+DEFAULT_ERROR_RATE = 62
+DEFAULT_SESSION_ID = "default"
+DEFAULT_DB_PATH = Path(__file__).with_name("blackbox.db")
+_DB_LOCK = threading.Lock()
+
+_DISMISSIVE_RE = re.compile(
+    r"\b(?:pool|db|database|connection|connections|query|orders|cache|redis|key|keys|"
+    r"retry|retries|gateway|buffer|memory|heap|ram|service|system|it|everything)\s+"
+    r"(?:is|are|looks?|seems?|appears?)\s+"
+    r"(?:fine|ok|okay|good|healthy|normal|stable|working|clean)\b"
+    r"|\bnothing\s+(?:is\s+)?(?:wrong|broken|leaking)\b"
+    r"|\bno\s+(?:bug|issue|problem|leak|errors?)\b"
+)
 
 BASE_KEYTERMS = (
     "checkout",
@@ -24,10 +45,126 @@ BASE_KEYTERMS = (
 )
 
 
+def _db_path():
+    raw = os.environ.get("BLACKBOX_DB", "").strip()
+    return Path(raw) if raw else DEFAULT_DB_PATH
+
+
+@contextlib.contextmanager
+def _connect():
+    path = _db_path()
+    if str(path) != ":memory:":
+        path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS custom_scenarios (
+                sid TEXT PRIMARY KEY,
+                payload TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS sessions (
+                session_id TEXT NOT NULL,
+                level_ref TEXT NOT NULL,
+                base_logs TEXT NOT NULL,
+                extra_logs TEXT NOT NULL,
+                current_metrics TEXT NOT NULL,
+                health INTEGER NOT NULL,
+                error_rate INTEGER NOT NULL,
+                wrong_count INTEGER NOT NULL,
+                sla_ticks INTEGER NOT NULL DEFAULT 0,
+                solved INTEGER NOT NULL DEFAULT 0,
+                updated_at REAL NOT NULL,
+                PRIMARY KEY (session_id, level_ref)
+            );
+            CREATE TABLE IF NOT EXISTS runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                client_id TEXT NOT NULL,
+                ts TEXT NOT NULL,
+                title TEXT NOT NULL,
+                category TEXT NOT NULL,
+                category_label TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                grade TEXT NOT NULL DEFAULT '',
+                verdict TEXT NOT NULL DEFAULT '',
+                score INTEGER NOT NULL,
+                hints INTEGER NOT NULL,
+                wrong INTEGER NOT NULL,
+                elapsed INTEGER NOT NULL,
+                solved INTEGER NOT NULL,
+                breakdown TEXT NOT NULL,
+                created_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS mastery (
+                client_id TEXT NOT NULL,
+                category TEXT NOT NULL,
+                label TEXT NOT NULL DEFAULT '',
+                attempts INTEGER NOT NULL,
+                passes INTEGER NOT NULL,
+                clean INTEGER NOT NULL,
+                best INTEGER NOT NULL,
+                PRIMARY KEY (client_id, category)
+            );
+            """
+        )
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+        if "sla_ticks" not in cols:
+            conn.execute("ALTER TABLE sessions ADD COLUMN sla_ticks INTEGER NOT NULL DEFAULT 0")
+        run_cols = {r["name"] for r in conn.execute("PRAGMA table_info(runs)").fetchall()}
+        if "grade" not in run_cols:
+            conn.execute("ALTER TABLE runs ADD COLUMN grade TEXT NOT NULL DEFAULT ''")
+        if "verdict" not in run_cols:
+            conn.execute("ALTER TABLE runs ADD COLUMN verdict TEXT NOT NULL DEFAULT ''")
+        mast_cols = {r["name"] for r in conn.execute("PRAGMA table_info(mastery)").fetchall()}
+        if "label" not in mast_cols:
+            conn.execute("ALTER TABLE mastery ADD COLUMN label TEXT NOT NULL DEFAULT ''")
+        conn.commit()
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def _as_text(val):
     if isinstance(val, list):
         return "\n".join(str(x) for x in val).strip()
     return str(val or "").strip()
+
+
+def _clean_session_id(session_id=None):
+    clean = str(session_id or DEFAULT_SESSION_ID).strip()[:64]
+    return clean or DEFAULT_SESSION_ID
+
+
+def _level_key(level):
+    if isinstance(level, int) and not isinstance(level, bool):
+        return str(level)
+    return str(level).strip()
+
+
+def _state_dict(row, level):
+    extra = row["extra_logs"] or ""
+    base = row["base_logs"] or ""
+    combined_logs = f"{base}\n{extra}" if extra else base
+    return {
+        "session_id": row["session_id"],
+        "level": level,
+        "base_logs": base,
+        "extra_logs": extra,
+        "logs": combined_logs,
+        "metrics": row["current_metrics"],
+        "health": int(row["health"]),
+        "error_rate": int(row["error_rate"]),
+        "wrong_count": int(row["wrong_count"]),
+        "sla_ticks": int(row["sla_ticks"]),
+        "solved": bool(row["solved"]),
+    }
 
 
 def normalize_scenario(raw):
@@ -63,12 +200,19 @@ def normalize_scenario(raw):
 
     title = str(raw.get("title", "Production Incident")).strip()[:120]
     service = str(raw.get("service", "prod-api")).strip()[:60] or "prod-api"
-    call = str(raw.get("call", "Production is throwing errors. I need you on this now.")).strip()[:400]
-    hints = [str(h).strip() for h in (raw.get("hints") or []) if str(h).strip()][:2]
+    call = str(raw.get("call", "Production is degrading—check logs now.")).strip()[:280]
+    hints = [str(h).strip() for h in (raw.get("hints") or []) if str(h).strip()][:3]
     keywords = [str(k).strip().lower() for k in (raw.get("keywords") or []) if str(k).strip()]
     if not keywords:
-        keywords = [w.lower() for w in fixes[answer].split() if len(w) > 3][:5] or ["fix"]
+        raise ValueError("Scenario must provide fallback keywords")
     keyterms = [str(t).strip()[:64] for t in (raw.get("keyterms") or []) if str(t).strip()][:20]
+
+    groups = []
+    for grp in raw.get("mechanism_groups") or []:
+        if isinstance(grp, list):
+            tokens = [str(w).strip().lower() for w in grp if str(w).strip()]
+            if tokens:
+                groups.append(tokens)
 
     return {
         "id": str(raw.get("id", "custom")).strip()[:32] or "custom",
@@ -81,32 +225,199 @@ def normalize_scenario(raw):
         "answer": answer,
         "hints": hints,
         "keywords": keywords,
+        "mechanism_groups": groups,
         "keyterms": keyterms,
         "consequences": raw.get("consequences") if isinstance(raw.get("consequences"), dict) else {},
     }
 
 
 def register_scenario(raw):
-    """Store a validated AI-generated scenario under an opaque server-side ID."""
+    """Store a validated AI-generated scenario under an opaque persistent server ID."""
     scenario = normalize_scenario(raw)
     sid = f"gen_{uuid.uuid4().hex[:8]}"
     scenario["id"] = sid
-    CUSTOM_SCENARIOS[sid] = scenario
-    while len(CUSTOM_SCENARIOS) > MAX_CUSTOM_SCENARIOS:
-        CUSTOM_SCENARIOS.popitem(last=False)
+    now = time.time()
+    payload = json.dumps(scenario)
+    with _DB_LOCK:
+        CUSTOM_SCENARIOS[sid] = scenario
+        while len(CUSTOM_SCENARIOS) > MAX_CUSTOM_SCENARIOS:
+            CUSTOM_SCENARIOS.popitem(last=False)
+        with _connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO custom_scenarios (sid, payload, created_at, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(sid) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at
+                """,
+                (sid, payload, now, now),
+            )
     return sid, scenario
 
 
 def get_scenario(ref):
-    """Resolve either an integer built-in level or a generated scenario ID."""
+    """Resolve either an integer built-in level or a persisted generated scenario ID."""
     if isinstance(ref, int) and not isinstance(ref, bool):
         if 0 <= ref < len(SCENARIOS):
             return SCENARIOS[ref]
         raise ValueError(f"Unknown level: {ref}")
-    if isinstance(ref, str) and ref in CUSTOM_SCENARIOS:
-        CUSTOM_SCENARIOS.move_to_end(ref)
-        return CUSTOM_SCENARIOS[ref]
+    if isinstance(ref, str) and ref:
+        with _DB_LOCK:
+            if ref in CUSTOM_SCENARIOS:
+                CUSTOM_SCENARIOS.move_to_end(ref)
+                return CUSTOM_SCENARIOS[ref]
+            with _connect() as conn:
+                row = conn.execute("SELECT payload FROM custom_scenarios WHERE sid = ?", (ref,)).fetchone()
+                if row is not None:
+                    scenario = normalize_scenario(json.loads(row["payload"]))
+                    scenario["id"] = ref
+                    CUSTOM_SCENARIOS[ref] = scenario
+                    while len(CUSTOM_SCENARIOS) > MAX_CUSTOM_SCENARIOS:
+                        CUSTOM_SCENARIOS.popitem(last=False)
+                    return scenario
     raise ValueError(f"Unknown scenario reference: {ref!r}")
+
+
+def init_session(level, session_id=None):
+    """Create or reset authoritative incident state for a session and level."""
+    s = get_scenario(level)
+    sid = _clean_session_id(session_id)
+    lkey = _level_key(level)
+    now = time.time()
+    base_logs = s["evidence"]["logs"]
+    metrics = s["evidence"]["metrics"]
+    with _DB_LOCK:
+        with _connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO sessions (
+                    session_id, level_ref, base_logs, extra_logs, current_metrics,
+                    health, error_rate, wrong_count, sla_ticks, solved, updated_at
+                ) VALUES (?, ?, ?, '', ?, ?, ?, 0, 0, 0, ?)
+                ON CONFLICT(session_id, level_ref) DO UPDATE SET
+                    base_logs = excluded.base_logs,
+                    extra_logs = '',
+                    current_metrics = excluded.current_metrics,
+                    health = excluded.health,
+                    error_rate = excluded.error_rate,
+                    wrong_count = 0,
+                    sla_ticks = 0,
+                    solved = 0,
+                    updated_at = excluded.updated_at
+                """,
+                (sid, lkey, base_logs, metrics, DEFAULT_HEALTH, DEFAULT_ERROR_RATE, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM sessions WHERE session_id = ? AND level_ref = ?",
+                (sid, lkey),
+            ).fetchone()
+    return _state_dict(row, level)
+
+
+def _ensure_session_row(conn, level, sid):
+    lkey = _level_key(level)
+    row = conn.execute(
+        "SELECT * FROM sessions WHERE session_id = ? AND level_ref = ?",
+        (sid, lkey),
+    ).fetchone()
+    if row is not None:
+        return row
+    s = get_scenario(level)
+    now = time.time()
+    conn.execute(
+        """
+        INSERT INTO sessions (
+            session_id, level_ref, base_logs, extra_logs, current_metrics,
+            health, error_rate, wrong_count, sla_ticks, solved, updated_at
+        ) VALUES (?, ?, ?, '', ?, ?, ?, 0, 0, 0, ?)
+        """,
+        (sid, lkey, s["evidence"]["logs"], s["evidence"]["metrics"], DEFAULT_HEALTH, DEFAULT_ERROR_RATE, now),
+    )
+    return conn.execute(
+        "SELECT * FROM sessions WHERE session_id = ? AND level_ref = ?",
+        (sid, lkey),
+    ).fetchone()
+
+
+def get_session_state(level, session_id=None):
+    """Return authoritative live incident state, initializing baseline on first access."""
+    get_scenario(level)
+    sid = _clean_session_id(session_id)
+    with _DB_LOCK:
+        with _connect() as conn:
+            row = _ensure_session_row(conn, level, sid)
+    return _state_dict(row, level)
+
+
+def apply_session_delta(
+    level,
+    session_id=None,
+    health_delta=0,
+    error_delta=0,
+    extra_log="",
+    metrics=None,
+    wrong_delta=0,
+    solved=None,
+):
+    """Atomically mutate authoritative session metrics, logs, health, and error rate."""
+    get_scenario(level)
+    sid = _clean_session_id(session_id)
+    lkey = _level_key(level)
+    with _DB_LOCK:
+        with _connect() as conn:
+            row = _ensure_session_row(conn, level, sid)
+            health = max(5, min(100, int(row["health"]) + int(health_delta)))
+            err = max(0, min(99, int(row["error_rate"]) + int(error_delta)))
+            wrong = max(0, int(row["wrong_count"]) + int(wrong_delta))
+            next_solved = int(row["solved"]) if solved is None else (1 if solved else 0)
+            extra = row["extra_logs"] or ""
+            addition = str(extra_log or "").strip()
+            if addition:
+                lines = [ln for ln in (f"{extra}\n{addition}" if extra else addition).splitlines() if ln.strip()]
+                extra = "\n".join(lines[-24:])
+            next_metrics = str(metrics).strip() if metrics and str(metrics).strip() else row["current_metrics"]
+            now = time.time()
+            conn.execute(
+                """
+                UPDATE sessions
+                SET extra_logs = ?, current_metrics = ?, health = ?, error_rate = ?,
+                    wrong_count = ?, solved = ?, updated_at = ?
+                WHERE session_id = ? AND level_ref = ?
+                """,
+                (extra, next_metrics, health, err, wrong, next_solved, now, sid, lkey),
+            )
+            updated = conn.execute(
+                "SELECT * FROM sessions WHERE session_id = ? AND level_ref = ?",
+                (sid, lkey),
+            ).fetchone()
+    return _state_dict(updated, level)
+
+
+def tick_session(level, sla_ticks, session_id=None):
+    """Advance SLA pressure idempotently on the authoritative session state."""
+    get_scenario(level)
+    sid = _clean_session_id(session_id)
+    lkey = _level_key(level)
+    target_ticks = max(0, int(sla_ticks))
+    with _DB_LOCK:
+        with _connect() as conn:
+            row = _ensure_session_row(conn, level, sid)
+            if not row["solved"] and target_ticks > int(row["sla_ticks"]):
+                delta = target_ticks - int(row["sla_ticks"])
+                health = max(5, min(100, int(row["health"]) - 3 * delta))
+                err = max(0, min(99, int(row["error_rate"]) + 2 * delta))
+                conn.execute(
+                    """
+                    UPDATE sessions
+                    SET health = ?, error_rate = ?, sla_ticks = ?, updated_at = ?
+                    WHERE session_id = ? AND level_ref = ?
+                    """,
+                    (health, err, target_ticks, time.time(), sid, lkey),
+                )
+            updated = conn.execute(
+                "SELECT * FROM sessions WHERE session_id = ? AND level_ref = ?",
+                (sid, lkey),
+            ).fetchone()
+    return _state_dict(updated, level)
 
 
 def stt_keyterms(level=None):
@@ -144,10 +455,14 @@ def public(level):
     }
 
 
-def evidence(level, kind):
+def evidence(level, kind, session_id=None):
+    """Read evidence from the single authoritative session state."""
     if kind not in EVIDENCE_KINDS:
         raise ValueError(f"Invalid evidence kind: {kind!r}")
-    return get_scenario(level)["evidence"][kind]
+    if kind == "code":
+        return get_scenario(level)["evidence"]["code"]
+    state = get_session_state(level, session_id=session_id)
+    return state["logs"] if kind == "logs" else state["metrics"]
 
 
 def hint(level, used):
@@ -160,29 +475,63 @@ def hints_remaining(level, used):
     return max(0, total - max(0, used))
 
 
+def _token_matches(lowered, token):
+    tok = token.strip().lower()
+    if not tok:
+        return False
+    if re.search(r"[^a-z0-9_]", tok):
+        return tok in lowered
+    return bool(re.search(rf"\b{re.escape(tok)}\b", lowered))
+
+
+def explain_fallback(level, reason):
+    """Deterministic causal explanation validator when Sarvam LLM judge is offline."""
+    s = get_scenario(level)
+    lowered = (reason or "").strip().lower()
+    if not lowered:
+        return False, "Explain what caused the failure before applying the fix."
+    if _DISMISSIVE_RE.search(lowered):
+        return False, "Explain the underlying failure mechanism instead of dismissing the symptom."
+
+    groups = s.get("mechanism_groups") or []
+    if groups:
+        matched_groups = sum(1 for grp in groups if any(_token_matches(lowered, tok) for tok in grp))
+        if matched_groups >= len(groups):
+            return True, ""
+        return False, "Identify both the affected component and why it fails under this load."
+
+    words = re.findall(r"[\w]+", lowered)
+    hits = [kw for kw in s["keywords"] if _token_matches(lowered, kw)]
+    needed = min(2, len(s["keywords"]))
+    if len(words) >= 3 and len(set(hits)) >= needed:
+        return True, ""
+    return False, "Explain what broke and the causal mechanism shown in telemetry."
+
+
 def keyword_explained(level, reason):
-    s = get_scenario(level)
-    lowered = reason.lower()
-    return any(word in lowered for word in s["keywords"])
+    return explain_fallback(level, reason)[0]
 
 
-def offline_teammate_reply(level, question):
-    """Deterministic text-mode fallback when Sarvam API is unavailable."""
+def offline_teammate_reply(level, question, session_id=None):
+    """Deterministic text-mode fallback reading authoritative session state."""
     s = get_scenario(level)
+    state = get_session_state(level, session_id=session_id)
     q = (question or "").lower()
     if any(w in q for w in ("cpu", "mem", "ram", "metric", "rate", "load", "traffic")):
-        return f"Check Metrics — here is what I see: {s['evidence']['metrics']}"
+        return f"Check Metrics — here is what I see (Health {state['health']}%, Err {state['error_rate']}%): {state['metrics']}"
     if any(w in q for w in ("log", "error", "deploy", "when", "timeout", "warn")):
-        first_line = s["evidence"]["logs"].splitlines()[0]
-        return f"From the logs right now: {first_line}. Open Logs to inspect the full trace."
+        lines = [ln for ln in state["logs"].splitlines() if ln.strip()]
+        target = lines[-1] if state["extra_logs"] and lines else (lines[0] if lines else "")
+        return f"From the logs right now: {target}. Open Logs to inspect the full trace."
     if any(w in q for w in ("code", "func", "line", "file", "query", "loop")):
         return "Pull up the Code tab — the bug is right in that function."
-    return f"I'm still watching {s.get('service', 'the service')} melt down. Check Logs, Metrics, and Code."
+    return f"I'm still watching {s.get('service', 'the service')} melt down (Health {state['health']}%). Check Logs, Metrics, and Code."
 
 
-def offline_exec(level, command):
-    """Deterministic CLI simulation fallback when Sarvam API is unavailable."""
+def offline_exec(level, command, session_id=None):
+    """Deterministic CLI simulation fallback reading authoritative session state."""
     s = get_scenario(level)
+    state = get_session_state(level, session_id=session_id)
     cmd = (command or "").strip().lower()
     svc = s.get("service", "prod-api")
     if cmd in ("help", "?"):
@@ -190,11 +539,13 @@ def offline_exec(level, command):
     if cmd.startswith("git"):
         return f"commit 8f31c2a (HEAD -> main) deploy {svc} latest\ncommit 4a19e02 previous stable release"
     if cmd.startswith(("top", "ps", "free", "htop")):
-        return f"SERVICE={svc}\n{s['evidence']['metrics']}"
+        return f"SERVICE={svc}  HEALTH={state['health']}%  ERR={state['error_rate']}%\n{state['metrics']}"
     if cmd.startswith(("tail", "cat", "grep", "journalctl", "kubectl logs")):
-        return s["evidence"]["logs"]
+        return state["logs"]
     if cmd.startswith("curl"):
-        return f"HTTP/1.1 503 Service Unavailable\nX-Service: {svc}\nDetail: degraded under current load"
+        status = "HTTP/1.1 200 OK" if state["solved"] else "HTTP/1.1 503 Service Unavailable"
+        detail = "recovered" if state["solved"] else "degraded under current load"
+        return f"{status}\nX-Service: {svc}\nX-Health: {state['health']}% err={state['error_rate']}%\nDetail: {detail}"
     return f"bash: simulated shell for {svc} (try: git log -n 3, top, tail app.log, curl -i /health)"
 
 
@@ -235,9 +586,10 @@ def offline_debrief(stats):
     )
 
 
-def offline_consequence(level, fix):
+def offline_consequence(level, fix, session_id=None):
     """Return realistic system side effects when a wrong fix is deployed."""
     s = get_scenario(level)
+    state = get_session_state(level, session_id=session_id)
     preset = (s.get("consequences") or {}).get(str(fix))
     if isinstance(preset, dict) and preset.get("log") and preset.get("metrics"):
         return {
@@ -251,15 +603,15 @@ def offline_consequence(level, fix):
     svc = s.get("service", "prod-api")
     return {
         "log": f"WARN  deployed '{fix_label}' on {svc}\nERROR symptom persists — alerts firing at higher rate",
-        "metrics": f"{s['evidence']['metrics']}  |  Post-deploy: DEGRADED",
+        "metrics": f"{state['metrics']}  |  Post-deploy: DEGRADED",
         "reaction": f"'{fix_label}' didn't stop the outage on {svc}—metrics are still degrading!",
         "health_delta": -15,
         "error_delta": 14,
     }
 
 
-def check(level, fix, reason, judge=None, consequence=None):
-    """A fix counts only if it is right AND the player can say why."""
+def check(level, fix, reason, judge=None, consequence=None, session_id=None):
+    """Evaluate a proposed fix + explanation and update authoritative incident state."""
     s = get_scenario(level)
     right = fix == s["answer"]
     if not right:
@@ -270,7 +622,16 @@ def check(level, fix, reason, judge=None, consequence=None):
             except Exception as err:
                 print("Consequence fallback:", err)
         if not cons:
-            cons = offline_consequence(level, fix)
+            cons = offline_consequence(level, fix, session_id=session_id)
+        updated_state = apply_session_delta(
+            level,
+            session_id=session_id,
+            health_delta=cons.get("health_delta", -15),
+            error_delta=cons.get("error_delta", 14),
+            extra_log=cons.get("log", ""),
+            metrics=cons.get("metrics"),
+            wrong_delta=1,
+        )
         return {
             "right": False,
             "explained": False,
@@ -278,6 +639,7 @@ def check(level, fix, reason, judge=None, consequence=None):
             "judge": "none",
             "feedback": "",
             "consequence": cons,
+            "state": updated_state,
         }
 
     cleaned = (reason or "").strip()
@@ -288,28 +650,210 @@ def check(level, fix, reason, judge=None, consequence=None):
             "solved": False,
             "judge": "none",
             "feedback": "Explain what caused the failure before applying the fix.",
+            "state": get_session_state(level, session_id=session_id),
         }
 
+    explained = False
+    feedback = ""
+    judge_mode = "keyword"
+    used_llm = False
     if judge is not None:
         try:
             verdict = judge(s, s["fixes"][fix], cleaned)
             explained = bool(verdict["explained"])
             feedback = str(verdict.get("feedback", "")).strip()
-            return {
-                "right": True,
-                "explained": explained,
-                "solved": explained,
-                "judge": "llm",
-                "feedback": feedback,
-            }
+            judge_mode = "llm"
+            used_llm = True
         except Exception as err:
             print("Judge fallback to keyword check:", err)
 
-    explained = keyword_explained(level, cleaned)
+    if not used_llm:
+        explained, feedback = explain_fallback(level, cleaned)
+
+    if explained:
+        svc = s.get("service", "prod-api")
+        state_now = get_session_state(level, session_id=session_id)
+        target_health = max(state_now["health"] + 34, 88)
+        target_err = min(max(4, state_now["error_rate"] - 45), 12)
+        updated_state = apply_session_delta(
+            level,
+            session_id=session_id,
+            health_delta=target_health - state_now["health"],
+            error_delta=target_err - state_now["error_rate"],
+            extra_log=f"INFO  remediation verified on {svc} — error rate recovering",
+            metrics=f"Status: RECOVERING  |  Health: {target_health}%  |  Error rate: {target_err}%",
+            solved=True,
+        )
+    else:
+        updated_state = get_session_state(level, session_id=session_id)
+
     return {
         "right": True,
         "explained": explained,
         "solved": explained,
-        "judge": "keyword",
-        "feedback": "",
+        "judge": judge_mode,
+        "feedback": feedback,
+        "state": updated_state,
     }
+
+
+def _clean_client_id(client_id=None):
+    clean = re.sub(r"[^a-zA-Z0-9_-]", "", str(client_id or "default"))[:64]
+    return clean or "default"
+
+
+def get_history(client_id=None, limit=12):
+    """Fetch persisted shift history and category mastery for a user profile."""
+    cid = _clean_client_id(client_id)
+    with _DB_LOCK:
+        with _connect() as conn:
+            run_rows = conn.execute(
+                """
+                SELECT ts, title, category, category_label, mode, grade, verdict,
+                       score, hints, wrong, elapsed, solved, breakdown
+                FROM runs WHERE client_id = ? ORDER BY id DESC LIMIT ?
+                """,
+                (cid, max(1, min(50, int(limit)))),
+            ).fetchall()
+            mastery_rows = conn.execute(
+                "SELECT category, label, attempts, passes, clean, best FROM mastery WHERE client_id = ?",
+                (cid,),
+            ).fetchall()
+
+    runs = []
+    for r in run_rows:
+        try:
+            breakdown = json.loads(r["breakdown"] or "[]")
+        except Exception:
+            breakdown = []
+        runs.append(
+            {
+                "ts": r["ts"],
+                "title": r["title"],
+                "topic": r["title"],
+                "category": r["category"],
+                "categoryLabel": r["category_label"],
+                "mode": r["mode"],
+                "grade": r["grade"],
+                "verdict": r["verdict"],
+                "score": int(r["score"]),
+                "hints": int(r["hints"]),
+                "wrong": int(r["wrong"]),
+                "elapsed": int(r["elapsed"]),
+                "elapsed_s": int(r["elapsed"]),
+                "solved": int(r["solved"]),
+                "breakdown": breakdown,
+            }
+        )
+    mastery = {
+        r["category"]: {
+            "label": r["label"] or r["category"],
+            "attempts": int(r["attempts"]),
+            "passes": int(r["passes"]),
+            "clean": int(r["clean"]),
+            "best": int(r["best"]),
+        }
+        for r in mastery_rows
+    }
+    return {"runs": runs, "mastery": mastery}
+
+
+def record_run(client_id, payload):
+    """Persist a completed shift run and/or update category mastery counters."""
+    cid = _clean_client_id(client_id)
+    if not isinstance(payload, dict):
+        raise ValueError("Expected run object")
+    ts = str(payload.get("ts", ""))[:40]
+    title = str(payload.get("title", "Production Shift"))[:120]
+    category = str(payload.get("category", "pool"))[:32]
+    category_label = str(payload.get("categoryLabel", category))[:64]
+    mode = str(payload.get("mode", "Shift"))[:32]
+    grade = str(payload.get("grade", ""))[:8]
+    verdict = str(payload.get("verdict", ""))[:32]
+    score = int(payload.get("score", 0))
+    hints = max(0, int(payload.get("hints", 0)))
+    wrong = max(0, int(payload.get("wrong", 0)))
+    elapsed = max(0, int(payload.get("elapsed", payload.get("elapsed_s", 0))))
+    solved = max(0, int(payload.get("solved", 0)))
+    raw_breakdown = payload.get("breakdown")
+    breakdown = raw_breakdown if isinstance(raw_breakdown, list) else []
+    mastery_only = bool(payload.get("mastery_only"))
+
+    with _DB_LOCK:
+        with _connect() as conn:
+            if not mastery_only:
+                conn.execute(
+                    """
+                    INSERT INTO runs (
+                        client_id, ts, title, category, category_label, mode, grade, verdict,
+                        score, hints, wrong, elapsed, solved, breakdown, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        cid,
+                        ts,
+                        title,
+                        category,
+                        category_label,
+                        mode,
+                        grade,
+                        verdict,
+                        score,
+                        hints,
+                        wrong,
+                        elapsed,
+                        solved,
+                        json.dumps(breakdown),
+                        time.time(),
+                    ),
+                )
+            cats = breakdown if breakdown else (
+                [
+                    {
+                        "id": category,
+                        "label": category_label,
+                        "solved": solved > 0,
+                        "clean": solved > 0 and hints == 0 and wrong == 0,
+                        "score": score,
+                    }
+                ]
+                if mastery_only
+                else []
+            )
+            for item in cats:
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                cat_id = str(item["id"])[:32]
+                cat_label = str(item.get("label") or category_label or cat_id)[:64]
+                cur = conn.execute(
+                    "SELECT attempts, passes, clean, best FROM mastery WHERE client_id = ? AND category = ?",
+                    (cid, cat_id),
+                ).fetchone()
+                attempts = (int(cur["attempts"]) if cur else 0) + 1
+                passes = (int(cur["passes"]) if cur else 0) + (1 if item.get("solved") else 0)
+                clean = (int(cur["clean"]) if cur else 0) + (1 if item.get("clean") else 0)
+                best = max(int(cur["best"]) if cur else 0, int(item.get("score") or score))
+                conn.execute(
+                    """
+                    INSERT INTO mastery (client_id, category, label, attempts, passes, clean, best)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(client_id, category) DO UPDATE SET
+                        label = excluded.label,
+                        attempts = excluded.attempts,
+                        passes = excluded.passes,
+                        clean = excluded.clean,
+                        best = excluded.best
+                    """,
+                    (cid, cat_id, cat_label, attempts, passes, clean, best),
+                )
+    return get_history(cid)
+
+
+def clear_history(client_id=None):
+    """Delete persisted shift history and mastery for a user profile."""
+    cid = _clean_client_id(client_id)
+    with _DB_LOCK:
+        with _connect() as conn:
+            conn.execute("DELETE FROM runs WHERE client_id = ?", (cid,))
+            conn.execute("DELETE FROM mastery WHERE client_id = ?", (cid,))
+    return {"runs": [], "mastery": {}}

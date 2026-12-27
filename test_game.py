@@ -12,6 +12,34 @@ import game
 import sarvam
 import server
 
+_TEST_DB_DIR = None
+_ORIG_BLACKBOX_DB = None
+_ORIG_NO_PROXY = None
+
+
+def setUpModule():
+    global _TEST_DB_DIR, _ORIG_BLACKBOX_DB, _ORIG_NO_PROXY
+    _ORIG_BLACKBOX_DB = os.environ.get("BLACKBOX_DB")
+    _ORIG_NO_PROXY = os.environ.get("NO_PROXY")
+    _TEST_DB_DIR = tempfile.TemporaryDirectory()
+    os.environ["BLACKBOX_DB"] = str(Path(_TEST_DB_DIR.name) / "test_blackbox.db")
+    os.environ["NO_PROXY"] = "127.0.0.1,localhost"
+
+
+def tearDownModule():
+    global _TEST_DB_DIR
+    if _ORIG_BLACKBOX_DB is None:
+        os.environ.pop("BLACKBOX_DB", None)
+    else:
+        os.environ["BLACKBOX_DB"] = _ORIG_BLACKBOX_DB
+    if _ORIG_NO_PROXY is None:
+        os.environ.pop("NO_PROXY", None)
+    else:
+        os.environ["NO_PROXY"] = _ORIG_NO_PROXY
+    if _TEST_DB_DIR is not None:
+        _TEST_DB_DIR.cleanup()
+        _TEST_DB_DIR = None
+
 
 class _FakeResponse:
     def __init__(self, payload):
@@ -86,6 +114,31 @@ class GameTest(unittest.TestCase):
         fallback = game.check(0, 1, "the connection is never returned", judge=failing_judge)
         self.assertTrue(fallback["solved"])
         self.assertEqual(fallback["judge"], "keyword")
+
+    def test_weak_and_dismissive_explanations_rejected(self):
+        for weak in ("The pool is fine.", "pool", "Database looks healthy", "No leak here"):
+            res = game.check(0, 1, weak)
+            self.assertTrue(res["right"])
+            self.assertFalse(res["explained"], f"Expected rejection for: {weak!r}")
+            self.assertFalse(res["solved"], f"Expected unsolved for: {weak!r}")
+        ok_res = game.check(0, 1, "zero cart checkout leaks connection back to pool")
+        self.assertTrue(ok_res["solved"])
+
+    def test_custom_scenario_persists_across_memory_reset(self):
+        sid, _ = game.register_scenario({
+            "severity": "SEV-1",
+            "service": "worker",
+            "title": "Queue stuck",
+            "call": "Queue backlog growing.",
+            "evidence": {"logs": "WARN lag", "metrics": "lag=500", "code": "while True: pass"},
+            "fixes": ["Ack cleanly", "Restart", "Drop queue", "Scale"],
+            "answer": 0,
+            "hints": ["Check ack."],
+            "keywords": ["ack", "queue"],
+        })
+        game.CUSTOM_SCENARIOS.clear()
+        reloaded = game.get_scenario(sid)
+        self.assertEqual(reloaded["service"], "worker")
 
 
 class SarvamTest(unittest.TestCase):
@@ -268,12 +321,13 @@ class ServerTest(unittest.TestCase):
         cls.httpd.server_close()
         cls.thread.join(timeout=2)
 
-    def _request(self, path, payload=None):
+    def _request(self, path, payload=None, method=None):
         data = None if payload is None else json.dumps(payload).encode("utf-8")
         headers = {"Content-Type": "application/json"} if payload is not None else {}
-        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data, headers=headers)
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data, headers=headers, method=method)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
-            with urllib.request.urlopen(req, timeout=5) as res:
+            with opener.open(req, timeout=5) as res:
                 return res.status, res.read()
         except urllib.error.HTTPError as err:
             with err:
@@ -301,7 +355,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 204)
         self.assertEqual(body, b"")
 
-        with mock.patch.dict(os.environ, {}, clear=True):
+        with mock.patch.dict(os.environ, {"BLACKBOX_DB": os.environ["BLACKBOX_DB"], "NO_PROXY": "127.0.0.1,localhost"}, clear=True):
             status, body = self._request("/health")
         self.assertEqual(status, 200)
         parsed = json.loads(body)
@@ -311,7 +365,7 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(any(s["id"] == "priya_hi_recovery" for s in parsed["speakers"]))
 
     def test_full_text_mode_flow_and_validation(self):
-        with mock.patch.dict(os.environ, {}, clear=True):
+        with mock.patch.dict(os.environ, {"BLACKBOX_DB": os.environ["BLACKBOX_DB"], "NO_PROXY": "127.0.0.1,localhost"}, clear=True):
             status, body = self._request("/start", {"level": 0, "lang": "ta-IN", "speaker": "kavya"})
             self.assertEqual(status, 200)
             data = json.loads(body)
@@ -436,30 +490,33 @@ class ServerTest(unittest.TestCase):
             with mock.patch("sarvam.generate_scenario", return_value=fake_gen):
                 with mock.patch("sarvam.teammate", return_value="Pods are crashing right now!"):
                     with mock.patch("sarvam.speak", return_value="QUJD"):
-                        status, body = self._request("/generate", {"topic": "Kubernetes CrashLoopBackOff", "seniority": "Staff"})
+                        status, body = self._request(
+                            "/generate",
+                            {"topic": "Kubernetes CrashLoopBackOff", "seniority": "Staff", "session_id": "s_gen"},
+                        )
             self.assertEqual(status, 200)
             gen_data = json.loads(body)
             self.assertTrue(gen_data["custom"])
             self.assertNotIn("answer", gen_data)
             sid = gen_data["level"]
 
-            with mock.patch("sarvam.run_diagnostic", return_value="NAME READY STATUS RESTARTS\nworker 0/1 CrashLoopBackOff 9") as m_exec:
-                status, body = self._request(
-                    "/exec",
-                    {"level": sid, "command": "kubectl get pods", "extra_logs": "restarted once", "current_metrics": "CPU: 90%"},
-                )
-            self.assertEqual(status, 200)
-            self.assertIn("CrashLoopBackOff", json.loads(body)["output"])
-            self.assertEqual(m_exec.call_args.kwargs["extra_logs"], "restarted once")
-            self.assertEqual(m_exec.call_args.kwargs["current_metrics"], "CPU: 90%")
-
             with mock.patch("sarvam.fix_consequence", return_value={"log": "ERROR still crashing", "metrics": "Restarts: 19", "reaction": "Restarting node didn't stop the OOM!", "health_delta": -15, "error_delta": 14}) as m_cons:
-                status, body = self._request("/fix", {"level": sid, "fix": 1, "reason": "restart"})
+                status, body = self._request("/fix", {"level": sid, "fix": 1, "reason": "restart", "session_id": "s_gen"})
             self.assertEqual(status, 200)
             cons_res = json.loads(body)
             self.assertFalse(cons_res["right"])
             self.assertEqual(cons_res["consequence"]["metrics"], "Restarts: 19")
             m_cons.assert_called_once()
+
+            with mock.patch("sarvam.run_diagnostic", return_value="NAME READY STATUS RESTARTS\nworker 0/1 CrashLoopBackOff 19") as m_exec:
+                status, body = self._request(
+                    "/exec",
+                    {"level": sid, "command": "kubectl get pods", "session_id": "s_gen"},
+                )
+            self.assertEqual(status, 200)
+            self.assertIn("CrashLoopBackOff", json.loads(body)["output"])
+            self.assertIn("ERROR still crashing", m_exec.call_args.kwargs["extra_logs"])
+            self.assertEqual(m_exec.call_args.kwargs["current_metrics"], "Restarts: 19")
 
             with mock.patch("sarvam.interview_probe", return_value="How do you set requests vs limits safely?"):
                 with mock.patch("sarvam.speak", return_value="QVVESQ=="):
@@ -534,6 +591,77 @@ class ServerTest(unittest.TestCase):
                 mode="codemix",
                 keyterms=game.stt_keyterms(0),
             )
+
+    def test_authoritative_state_unified_in_offline_mode(self):
+        with mock.patch.dict(os.environ, {"SARVAM_API_KEY": ""}, clear=False):
+            status, _ = self._request("/start", {"level": 0, "lang": "en-IN", "session_id": "sess_sync"})
+            self.assertEqual(status, 200)
+
+            status, wrong_body = self._request("/fix", {"level": 0, "fix": 3, "reason": "increase pool to 100", "session_id": "sess_sync"})
+            self.assertEqual(status, 200)
+            wrong_json = json.loads(wrong_body)
+            self.assertFalse(wrong_json["right"])
+            self.assertIn("100/100", wrong_json["state"]["metrics"])
+
+            status, top_body = self._request("/exec", {"level": 0, "command": "top", "session_id": "sess_sync"})
+            self.assertEqual(status, 200)
+            top_out = json.loads(top_body)["output"]
+            self.assertIn("100/100", top_out)
+            self.assertNotIn("10/10", top_out)
+            self.assertIn("HEALTH=33%", top_out)
+
+            status, ev_body = self._request("/evidence", {"level": 0, "kind": "metrics", "session_id": "sess_sync"})
+            self.assertEqual(status, 200)
+            self.assertIn("100/100", json.loads(ev_body)["text"])
+
+            status, ask_body = self._request("/ask", {"level": 0, "question": "What are metrics doing?", "session_id": "sess_sync"})
+            self.assertEqual(status, 200)
+            self.assertIn("100/100", json.loads(ask_body)["text"])
+
+            status, tick_body = self._request("/tick", {"level": 0, "sla_ticks": 2, "session_id": "sess_sync"})
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(tick_body)["state"]["health"], 27)
+
+            status, weak_body = self._request("/fix", {"level": 0, "fix": 1, "reason": "The pool is fine.", "session_id": "sess_sync"})
+            self.assertEqual(status, 200)
+            weak_json = json.loads(weak_body)
+            self.assertTrue(weak_json["right"])
+            self.assertFalse(weak_json["explained"])
+            self.assertFalse(weak_json["solved"])
+
+    def test_history_endpoints_and_static_modules(self):
+        for rel in ("/static/app.js", "/static/js/api.js", "/static/js/voice.js", "/static/js/history.js", "/static/js/terminal.js"):
+            status, _ = self._request(rel)
+            self.assertEqual(status, 200)
+
+        status, post_body = self._request("/history", {
+            "client_id": "usr_test1",
+            "ts": "2026-12-28T01:00:00Z",
+            "title": "5-Incident Shift",
+            "category": "shift",
+            "grade": "S",
+            "score": 4800,
+            "hints": 0,
+            "wrong": 0,
+            "elapsed_s": 95,
+            "solved": 5,
+            "breakdown": [{"id": "pool", "label": "Connection Leaks", "solved": True, "clean": True, "score": 1000}],
+        })
+        self.assertEqual(status, 200)
+        saved = json.loads(post_body)
+        self.assertEqual(len(saved["runs"]), 1)
+        self.assertEqual(saved["mastery"]["pool"]["clean"], 1)
+
+        status, loaded_body = self._request("/history?client_id=usr_test1")
+        self.assertEqual(status, 200)
+        loaded = json.loads(loaded_body)
+        self.assertEqual(loaded["runs"][0]["score"], 4800)
+
+        status, cleared_body = self._request("/history?client_id=usr_test1", method="DELETE")
+        self.assertEqual(status, 200)
+        cleared = json.loads(cleared_body)
+        self.assertEqual(cleared["runs"], [])
+        self.assertEqual(cleared["mastery"], {})
 
 
 if __name__ == "__main__":
