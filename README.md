@@ -3,6 +3,8 @@
 Interactive SRE incident simulator, custom outage lab, diagnostic shell, and mock on-call interviewer powered by **Sarvam AI** across **11 languages**.
 Built for the **Sarvam Year-End Hackathon** (*Learn a New Skill* track).
 
+![BlackBox live walkthrough — Custom Incident Lab, Mayura translation, CLI Shell, Teammate Bridge & Interview Mode](assets/demo.gif)
+
 ## Why BlackBox
 
 - **Infinite Custom Incident Lab (`POST /generate`)**: Type *any* tech stack or outage (`Kubernetes CrashLoopBackOff`, `Postgres Deadlock`, `Redis Stampede`, `Kafka Lag`) + seniority (`Junior`, `Senior`, `Staff`) — `sarvam-105b-conversations` (`json_schema`) generates a full, voice-acted incident drill on demand.

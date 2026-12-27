@@ -44,11 +44,16 @@ def normalize_scenario(raw):
         raise ValueError("Scenario evidence must include logs, metrics, and code")
 
     fixes = [str(f).strip() for f in (raw.get("fixes") or []) if str(f).strip()]
+    answer = raw.get("answer")
+    if not isinstance(answer, int) or isinstance(answer, bool) or not 0 <= answer < len(fixes):
+        raise ValueError(f"Invalid scenario answer index: {answer!r}")
+    if len(fixes) > 4:
+        correct_fix = fixes[answer]
+        others = [f for i, f in enumerate(fixes) if i != answer][:3]
+        fixes = others + [correct_fix]
+        answer = 3
     if len(fixes) != 4:
         raise ValueError("Scenario must provide exactly 4 fixes")
-    answer = raw.get("answer")
-    if not isinstance(answer, int) or isinstance(answer, bool) or not 0 <= answer < 4:
-        raise ValueError(f"Invalid scenario answer index: {answer!r}")
 
     sev_raw = str(raw.get("severity", "SEV-1")).strip().upper()
     if sev_raw in ("0", "1", "2"):
