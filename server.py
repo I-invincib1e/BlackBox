@@ -1,62 +1,181 @@
 """Run: python server.py  then open http://localhost:8000"""
-import json, os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
 from pathlib import Path
-import game, sarvam
+import signal
+from urllib.parse import parse_qs, urlsplit
+import game
+import sarvam
 
 PAGE = Path(__file__).parent / "static" / "index.html"
 LANGS = {"en-IN": "English", "hi-IN": "Hindi"}
+MAX_AUDIO_BYTES = 3_000_000
+MAX_REASON_CHARS = 2_000
+
+
+def _int_field(data, key):
+    val = data.get(key)
+    if not isinstance(val, int) or isinstance(val, bool):
+        raise ValueError(f"Invalid integer field: {key}")
+    return val
+
+
+def _level_field(data):
+    level = _int_field(data, "level")
+    if not 0 <= level < len(game.SCENARIOS):
+        raise ValueError(f"Unknown level: {level}")
+    return level
+
+
+def _lang_field(data, required=True):
+    lang = data.get("lang")
+    if lang is None and not required:
+        return "en-IN"
+    if lang not in LANGS:
+        raise ValueError(f"Unsupported language: {lang!r}")
+    return lang
+
 
 def voice(line, code):
-    """Fall back to the scripted text if there is no key or Sarvam fails."""
-    if not os.environ.get("SARVAM_API_KEY"):
-        return {"text": line, "audio": None}
+    """Rephrase and synthesize speech via Sarvam, falling back cleanly to text."""
+    if not sarvam.has_key():
+        return {"text": line, "audio": None, "mode": "text"}
+    said = line
     try:
         said = sarvam.teammate(line, LANGS[code])
-        return {"text": said, "audio": sarvam.speak(said, code)}
     except Exception as err:
-        print("Sarvam error:", err)
-        return {"text": line, "audio": None}
+        print("Sarvam chat error:", err)
+    audio = None
+    try:
+        audio = sarvam.speak(said, code)
+    except Exception as err:
+        print("Sarvam TTS error:", err)
+    return {"text": said, "audio": audio, "mode": "voice" if audio else "text"}
+
+
+class BlackBoxServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
 
 class Handler(BaseHTTPRequestHandler):
     def send(self, data, kind="application/json", status=200):
-        body = data if isinstance(data, bytes) else json.dumps(data).encode()
+        body = data if isinstance(data, bytes) else json.dumps(data).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        if body:
+            self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/":
+        path = urlsplit(self.path).path
+        if path == "/":
             self.send(PAGE.read_bytes(), "text/html; charset=utf-8")
+        elif path == "/health":
+            self.send({"ok": True, "sarvam": sarvam.has_key()})
+        elif path == "/favicon.ico":
+            self.send(b"", "image/x-icon", status=204)
         else:
             self.send({"error": "not found"}, status=404)
 
     def do_POST(self):
+        parsed = urlsplit(self.path)
+        path = parsed.path
         try:
             size = int(self.headers.get("Content-Length", 0))
-            if size > 3_000_000:
-                return self.send({"error": "too large"}, status=413)
-            raw = self.rfile.read(size)
-            if self.path == "/transcribe":
-                return self.send({"text": sarvam.transcribe(raw)})
+        except ValueError:
+            return self.send({"error": "invalid content-length"}, status=400)
+        if size < 0 or size > MAX_AUDIO_BYTES:
+            return self.send({"error": "too large"}, status=413)
+        raw = self.rfile.read(size)
+
+        if path == "/transcribe":
+            if not sarvam.has_key():
+                return self.send({"error": "Voice transcription requires SARVAM_API_KEY."}, status=503)
+            if not raw:
+                return self.send({"error": "No audio recorded."}, status=400)
+            qs = parse_qs(parsed.query)
+            lang = qs.get("lang", ["unknown"])[0]
+            if lang not in LANGS:
+                lang = "unknown"
+            mime = self.headers.get("Content-Type", "audio/webm")
+            try:
+                transcript = sarvam.transcribe(raw, mime_type=mime, language_code=lang, mode="codemix")
+                return self.send({"text": transcript})
+            except Exception as err:
+                print("Sarvam STT error:", err)
+                return self.send({"error": "Transcription failed."}, status=502)
+
+        try:
             d = json.loads(raw)
-            if self.path == "/start":
-                s = game.public(d["level"])
-                return self.send(s | voice(s["call"], d["lang"]))
-            if self.path == "/evidence":
-                return self.send({"text": game.evidence(d["level"], d["kind"])})
-            if self.path == "/hint":
-                tip = game.hint(d["level"], d["used"])
-                return self.send(voice(tip or "No help this time. You've got this.", d["lang"]))
-            if self.path == "/fix":
-                return self.send(game.check(d["level"], d["fix"], d["reason"]))
+            if not isinstance(d, dict):
+                raise ValueError("Expected JSON object")
+            if path == "/start":
+                level = _level_field(d)
+                lang = _lang_field(d)
+                s = game.public(level)
+                return self.send(s | voice(s["call"], lang) | {"sarvam": sarvam.has_key()})
+            if path == "/evidence":
+                level = _level_field(d)
+                kind = d.get("kind")
+                return self.send({"text": game.evidence(level, kind)})
+            if path == "/hint":
+                level = _level_field(d)
+                used = _int_field(d, "used")
+                if used < 0:
+                    raise ValueError("Invalid used count")
+                lang = _lang_field(d)
+                tip = game.hint(level, used)
+                payload = voice(tip or "No help this time. You've got this.", lang)
+                return self.send(payload | {"hints_left": game.hints_remaining(level, used + 1)})
+            if path == "/fix":
+                level = _level_field(d)
+                fix = _int_field(d, "fix")
+                if not 0 <= fix < len(game.SCENARIOS[level]["fixes"]):
+                    raise ValueError(f"Invalid fix index: {fix}")
+                reason = d.get("reason", "")
+                if not isinstance(reason, str):
+                    raise ValueError("Invalid reason")
+                reason = reason[:MAX_REASON_CHARS]
+                lang = _lang_field(d, required=False)
+                judge_fn = (
+                    (lambda s, fix_text, text: sarvam.judge(s, fix_text, text, LANGS[lang]))
+                    if sarvam.has_key()
+                    else None
+                )
+                return self.send(game.check(level, fix, reason, judge=judge_fn))
             self.send({"error": "not found"}, status=404)
+        except (ValueError, KeyError, IndexError, json.JSONDecodeError) as err:
+            print("Bad request:", err)
+            self.send({"error": "request failed"}, status=400)
         except Exception as err:
             print("Request failed:", err)
-            self.send({"error": "request failed"}, status=400)
+            self.send({"error": "internal error"}, status=500)
+
+
+def create_server(host=None, port=None):
+    bind_host = host if host is not None else os.environ.get("HOST", "0.0.0.0")
+    bind_port = port if port is not None else int(os.environ.get("PORT", "8000"))
+    return BlackBoxServer((bind_host, bind_port), Handler)
+
 
 if __name__ == "__main__":
-    print("http://localhost:8000")
-    ThreadingHTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
+    sarvam.load_env()
+    host = os.environ.get("HOST", "0.0.0.0")
+    port = int(os.environ.get("PORT", "8000"))
+    httpd = create_server(host, port)
+    print(f"BlackBox listening on http://{host}:{port} (sarvam={'on' if sarvam.has_key() else 'off'})", flush=True)
+
+    def _shutdown(signum, frame):
+        raise KeyboardInterrupt()
+
+    signal.signal(signal.SIGTERM, _shutdown)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()

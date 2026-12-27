@@ -1,58 +1,453 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BlackBox</title>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BlackBox — Incident Response</title>
 <style>
-body{margin:0;background:#e9eef3;color:#14263d;font:16px/1.5 system-ui,sans-serif}
-main{max-width:640px;margin:auto;padding:16px}
-#call{background:#14263d;color:#fff;border-top:6px solid #d7372f;padding:16px}
-button,select,textarea{font:inherit;padding:8px 12px;margin:4px 4px 4px 0;border:1px solid #14263d;background:#fff;color:#14263d}
-textarea{width:100%;box-sizing:border-box}
-pre{background:#fff;padding:12px;overflow-x:auto;min-height:80px}
+  :root {
+    --bg: #e9eef3;
+    --ink: #14263d;
+    --muted: #4b5d73;
+    --card: #ffffff;
+    --red: #d7372f;
+    --ok: #1b6b43;
+    --warn: #9a5b00;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, Segoe UI, sans-serif;
+  }
+  main {
+    max-width: 680px;
+    margin: 0 auto;
+    padding: 20px 16px 40px;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.65rem; letter-spacing: -0.02em; }
+  .subtitle { margin: 0 0 14px; color: var(--muted); }
+  .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pill {
+    font-size: 0.8rem;
+    font-weight: 600;
+    padding: 4px 10px;
+    border: 1px solid var(--ink);
+    background: var(--card);
+  }
+  .pill.live { border-color: var(--ok); color: var(--ok); }
+  .pill.text { border-color: var(--warn); color: var(--warn); }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 0.88rem;
+    color: var(--muted);
+    margin-bottom: 8px;
+    font-weight: 600;
+  }
+  #call {
+    background: var(--ink);
+    color: #fff;
+    border-top: 6px solid var(--red);
+    padding: 16px;
+    margin-bottom: 12px;
+  }
+  .call-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #b7c6d9;
+  }
+  #callText { margin: 0; font-size: 1.05rem; }
+  button, select, textarea {
+    font: inherit;
+    padding: 8px 12px;
+    border: 1px solid var(--ink);
+    background: var(--card);
+    color: var(--ink);
+  }
+  button { cursor: pointer; font-weight: 600; }
+  button.primary { background: var(--ink); color: #fff; }
+  button.secondary { background: transparent; color: #fff; border-color: #7088a6; font-size: 0.82rem; padding: 4px 8px; }
+  button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+  button:disabled, select:disabled, textarea:disabled { opacity: 0.55; cursor: not-allowed; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; align-items: center; }
+  pre {
+    background: var(--card);
+    border: 1px solid #cbd5e1;
+    padding: 12px;
+    overflow-x: auto;
+    min-height: 96px;
+    margin: 0 0 14px;
+    font: 0.88rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  label { display: block; font-size: 0.88rem; font-weight: 600; margin: 10px 0 4px; }
+  select#fix, textarea { width: 100%; }
+  #result {
+    margin-top: 12px;
+    padding: 10px 12px;
+    background: var(--card);
+    border-left: 4px solid var(--ink);
+    min-height: 1.5em;
+  }
+  #result:empty { display: none; }
+  #result.ok { border-left-color: var(--ok); color: var(--ok); }
+  #result.err { border-left-color: var(--red); color: var(--red); }
 </style>
+</head>
+<body>
 <main>
-<h1>BlackBox</h1>
-<select id="lang" aria-label="Language"><option value="en-IN">English</option><option value="hi-IN">हिन्दी</option></select>
-<button id="start">Answer the call</button>
-<div id="game" hidden>
-<div id="call" aria-live="polite"></div>
-<p><button data-k="logs">Logs</button><button data-k="metrics">Metrics</button><button data-k="code">Code</button><button id="hint">Ask for a hint</button></p>
-<pre id="out">Pick something to inspect.</pre>
-<select id="fix" aria-label="Your fix"></select>
-<textarea id="reason" rows="3" aria-label="Why" placeholder="Why did it break? Type or record."></textarea>
-<button id="rec">Record reason</button><button id="apply">Apply fix</button>
-<p id="result" aria-live="polite"></p>
-</div>
+  <header>
+    <div class="controls">
+      <h1>BlackBox</h1>
+      <span id="modePill" class="pill">Checking mode...</span>
+    </div>
+    <div class="controls">
+      <select id="lang" aria-label="Language">
+        <option value="en-IN">English</option>
+        <option value="hi-IN">हिन्दी</option>
+      </select>
+    </div>
+  </header>
+
+  <p class="subtitle">Fix a broken server while your teammate is on the line.</p>
+  <button id="start" class="primary">Answer the call</button>
+
+  <div id="game" hidden>
+    <div class="meta">
+      <span id="metaLevel"></span>
+      <span id="metaHints"></span>
+      <span id="metaWrong"></span>
+    </div>
+
+    <section id="call">
+      <div class="call-head">
+        <span id="callTitle"></span>
+        <button id="replay" class="secondary" type="button" hidden>Replay voice</button>
+      </div>
+      <p id="callText" aria-live="polite"></p>
+    </section>
+
+    <div class="row">
+      <button type="button" data-k="logs" aria-pressed="false">Logs</button>
+      <button type="button" data-k="metrics" aria-pressed="false">Metrics</button>
+      <button type="button" data-k="code" aria-pressed="false">Code</button>
+      <button type="button" id="hint">Ask for a hint</button>
+    </div>
+
+    <pre id="out">Pick Logs, Metrics, or Code to inspect the incident.</pre>
+
+    <label for="fix">Select fix</label>
+    <select id="fix" aria-label="Your fix"></select>
+
+    <label for="reason">Explain why it broke (typed or spoken)</label>
+    <textarea id="reason" rows="3" placeholder="Explain the root cause in English, Hindi, or Hinglish..."></textarea>
+
+    <div class="row">
+      <button type="button" id="rec">Record reason</button>
+      <button type="button" id="apply" class="primary">Apply fix</button>
+      <button type="button" id="restart" hidden>Play again</button>
+    </div>
+  </div>
+
+  <p id="result" aria-live="polite"></p>
 </main>
+
 <script>
-const $=id=>document.getElementById(id);
-let level=0,hints=0,wrong=0,total=0,seen=new Set(),recorder;
-const post=async(u,b)=>(await fetch(u,{method:"POST",body:JSON.stringify(b)})).json();
-function say(r){$("call").textContent=r.text;if(r.audio)new Audio("data:audio/wav;base64,"+r.audio).play()}
-async function load(){
-  const s=await post("/start",{level,lang:$("lang").value});
-  total=s.total;hints=0;seen.clear();say(s);
-  $("game").hidden=false;$("start").hidden=true;$("out").textContent="Pick something to inspect.";$("reason").value="";
-  $("fix").replaceChildren(...s.fixes.map((f,i)=>new Option(f,i)));
-  $("hint").hidden=!s.hints_left;
+const $ = id => document.getElementById(id);
+const MAX_RECORD_SECONDS = 28;
+let level = 0, hints = 0, hintsLeft = 0, wrong = 0, total = 0;
+let seen = new Set(), recorder = null, recordTimer = null, recordSeconds = 0;
+let activeAudio = null, lastAudio = null, busy = false;
+
+async function post(url, body) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Request failed");
+  return data;
 }
-$("start").onclick=load;
-document.querySelectorAll("[data-k]").forEach(b=>b.onclick=async()=>{seen.add(b.dataset.k);$("out").textContent=(await post("/evidence",{level,kind:b.dataset.k})).text});
-$("hint").onclick=async()=>say(await post("/hint",{level,used:hints++,lang:$("lang").value}));
-$("apply").onclick=async()=>{
-  if(!seen.size)return $("result").textContent="Check some evidence first.";
-  const r=await post("/fix",{level,fix:+$("fix").value,reason:$("reason").value});
-  if(!r.solved){wrong++;$("result").textContent=r.right?"Right fix. Now explain the cause.":"Still failing. Look again.";return}
-  const note=`Level ${level+1} solved. Hints: ${hints}. Failed attempts so far: ${wrong}.`;
-  if(++level<total){await load();$("result").textContent=note}else{$("result").textContent=note+" Incident closed.";$("apply").disabled=true}
+
+function setResult(text, kind = "") {
+  const el = $("result");
+  el.textContent = text;
+  el.className = kind;
+}
+
+function updateMeta() {
+  $("metaLevel").textContent = `Incident ${level + 1} of ${total}`;
+  $("metaHints").textContent = `Hints used: ${hints}`;
+  $("metaWrong").textContent = `Failed attempts: ${wrong}`;
+}
+
+function playAudio(b64) {
+  if (activeAudio) {
+    activeAudio.pause();
+    activeAudio = null;
+  }
+  lastAudio = b64 || null;
+  $("replay").hidden = !lastAudio;
+  if (!lastAudio) return;
+  activeAudio = new Audio("data:audio/wav;base64," + lastAudio);
+  activeAudio.play().catch(() => {});
+}
+
+function say(r) {
+  $("callText").textContent = r.text || "";
+  playAudio(r.audio);
+}
+
+function setBusy(state) {
+  busy = state;
+  $("start").disabled = state;
+  $("apply").disabled = state || $("restart").hidden === false;
+  $("hint").disabled = state || hintsLeft <= 0;
+}
+
+function clearEvidenceButtons() {
+  document.querySelectorAll("[data-k]").forEach(btn => btn.setAttribute("aria-pressed", "false"));
+}
+
+function updateHintButton() {
+  if (hintsLeft <= 0) {
+    if (hints === 0) {
+      $("hint").hidden = true;
+    } else {
+      $("hint").hidden = false;
+      $("hint").disabled = true;
+      $("hint").textContent = "No hints left";
+    }
+    return;
+  }
+  $("hint").hidden = false;
+  $("hint").disabled = busy;
+  $("hint").textContent = `Ask for a hint (${hintsLeft} left)`;
+}
+
+async function checkHealth() {
+  try {
+    const res = await fetch("/health");
+    const data = await res.json();
+    const pill = $("modePill");
+    if (data.sarvam) {
+      pill.textContent = "Voice + LLM Judge Active";
+      pill.className = "pill live";
+    } else {
+      pill.textContent = "Text Mode (No API Key)";
+      pill.className = "pill text";
+    }
+  } catch {
+    $("modePill").textContent = "Offline";
+  }
+}
+
+async function load() {
+  setBusy(true);
+  $("start").textContent = "Connecting...";
+  try {
+    const s = await post("/start", { level, lang: $("lang").value });
+    total = s.total;
+    hints = 0;
+    hintsLeft = s.hints_left;
+    seen.clear();
+    clearEvidenceButtons();
+    $("game").hidden = false;
+    $("start").hidden = true;
+    $("restart").hidden = true;
+    $("fix").disabled = false;
+    $("reason").disabled = false;
+    $("rec").disabled = false;
+    $("callTitle").textContent = `Incident ${level + 1}: ${s.title}`;
+    $("out").textContent = "Pick Logs, Metrics, or Code to inspect the incident.";
+    $("reason").value = "";
+    $("fix").replaceChildren(...s.fixes.map((f, i) => new Option(f, i)));
+    updateMeta();
+    updateHintButton();
+    say(s);
+  } catch (err) {
+    setResult(err.message || "Could not connect to server.", "err");
+  } finally {
+    $("start").textContent = "Answer the call";
+    setBusy(false);
+    $("apply").disabled = false;
+  }
+}
+
+$("start").onclick = () => { setResult(""); load(); };
+$("replay").onclick = () => playAudio(lastAudio);
+
+document.querySelectorAll("[data-k]").forEach(btn => {
+  btn.onclick = async () => {
+    const kind = btn.dataset.k;
+    clearEvidenceButtons();
+    btn.setAttribute("aria-pressed", "true");
+    seen.add(kind);
+    try {
+      const r = await post("/evidence", { level, kind });
+      $("out").textContent = r.text;
+    } catch (err) {
+      setResult(err.message, "err");
+    }
+  };
+});
+
+$("hint").onclick = async () => {
+  if (busy || hintsLeft <= 0) return;
+  setBusy(true);
+  $("hint").textContent = "Calling teammate...";
+  try {
+    const usedNow = hints;
+    const r = await post("/hint", { level, used: usedNow, lang: $("lang").value });
+    hints = usedNow + 1;
+    hintsLeft = typeof r.hints_left === "number" ? r.hints_left : Math.max(0, hintsLeft - 1);
+    updateMeta();
+    say(r);
+  } catch (err) {
+    setResult(err.message, "err");
+  } finally {
+    setBusy(false);
+    updateHintButton();
+  }
 };
-$("rec").onclick=async()=>{
-  if(recorder?.state==="recording")return recorder.stop();
-  try{
-    const stream=await navigator.mediaDevices.getUserMedia({audio:true}),parts=[];
-    recorder=new MediaRecorder(stream);
-    recorder.ondataavailable=e=>parts.push(e.data);
-    recorder.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());$("rec").textContent="Record reason";
-      const r=await(await fetch("/transcribe",{method:"POST",body:new Blob(parts)})).json();
-      if(r.text)$("reason").value=r.text;else $("result").textContent="Couldn't transcribe. Type it instead."};
-    recorder.start();$("rec").textContent="Stop recording";
-  }catch{$("result").textContent="Mic unavailable. Type it instead."}
+
+$("apply").onclick = async () => {
+  if (busy) return;
+  if (!seen.size) return setResult("Inspect Logs, Metrics, or Code before applying a fix.", "err");
+  setBusy(true);
+  $("apply").textContent = "Checking...";
+  try {
+    const r = await post("/fix", {
+      level,
+      fix: +$("fix").value,
+      reason: $("reason").value,
+      lang: $("lang").value,
+    });
+    if (!r.solved) {
+      wrong++;
+      updateMeta();
+      if (!r.right) {
+        setResult("Still failing. Check the logs, metrics, and code again.", "err");
+      } else {
+        setResult(r.feedback ? `Right fix — ${r.feedback}` : "Right fix. Now explain the root cause.", "err");
+      }
+      return;
+    }
+    const note = `Incident ${level + 1} solved! Hints: ${hints}. Failed attempts: ${wrong}.`;
+    const extra = r.feedback ? ` ${r.feedback}` : "";
+    if (++level < total) {
+      await load();
+      setResult(note + extra, "ok");
+    } else {
+      setResult(note + extra + " All incidents closed.", "ok");
+      $("apply").disabled = true;
+      $("rec").disabled = true;
+      $("fix").disabled = true;
+      $("reason").disabled = true;
+      $("hint").disabled = true;
+      $("restart").hidden = false;
+    }
+  } catch (err) {
+    setResult(err.message || "Could not submit fix.", "err");
+  } finally {
+    $("apply").textContent = "Apply fix";
+    setBusy(false);
+    if ($("restart").hidden === false) $("apply").disabled = true;
+  }
 };
-</script></html>
+
+$("restart").onclick = () => {
+  level = 0;
+  wrong = 0;
+  setResult("");
+  load();
+};
+
+function stopRecordingTimer() {
+  if (recordTimer) {
+    clearInterval(recordTimer);
+    recordTimer = null;
+  }
+}
+
+$("rec").onclick = async () => {
+  if (recorder?.state === "recording") {
+    stopRecordingTimer();
+    recorder.stop();
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const parts = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = e => { if (e.data && e.data.size > 0) parts.push(e.data); };
+    recorder.onstop = async () => {
+      stopRecordingTimer();
+      stream.getTracks().forEach(t => t.stop());
+      const mime = recorder.mimeType || "audio/webm";
+      const blob = new Blob(parts, { type: mime });
+      if (!blob.size) {
+        $("rec").textContent = "Record reason";
+        return setResult("No audio captured. Try again or type your explanation.", "err");
+      }
+      $("rec").disabled = true;
+      $("rec").textContent = "Transcribing...";
+      try {
+        const lang = encodeURIComponent($("lang").value);
+        const res = await fetch(`/transcribe?lang=${lang}`, {
+          method: "POST",
+          headers: { "Content-Type": mime },
+          body: blob,
+        });
+        const r = await res.json().catch(() => ({}));
+        if (!res.ok || !r.text) {
+          setResult(r.error || "Couldn't transcribe audio. Type your reason instead.", "err");
+        } else {
+          $("reason").value = r.text;
+          setResult("");
+        }
+      } catch {
+        setResult("Transcription request failed. Type your reason instead.", "err");
+      } finally {
+        $("rec").disabled = false;
+        $("rec").textContent = "Record reason";
+      }
+    };
+    recordSeconds = 0;
+    recorder.start();
+    $("rec").textContent = `Stop recording (0/${MAX_RECORD_SECONDS}s)`;
+    recordTimer = setInterval(() => {
+      recordSeconds++;
+      $("rec").textContent = `Stop recording (${recordSeconds}/${MAX_RECORD_SECONDS}s)`;
+      if (recordSeconds >= MAX_RECORD_SECONDS && recorder?.state === "recording") {
+        recorder.stop();
+      }
+    }, 1000);
+  } catch {
+    setResult("Microphone unavailable. Type your explanation instead.", "err");
+  }
+};
+
+checkHealth();
+</script>
+</body>
+</html>
