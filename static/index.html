@@ -412,6 +412,10 @@
           <option value="rahul">Rahul</option>
         </select>
       </label>
+      <label class="select-wrap pill" title="Auto-detect spoken language with Saaras v4">
+        <input type="checkbox" id="autoMic" style="margin:0">
+        <span>Auto-Mic</span>
+      </label>
     </div>
   </header>
 
@@ -965,8 +969,8 @@ async function toggleMic(target) {
       btn.classList.remove("recording");
       btn.textContent = target === "ask" ? "..." : "Transcribing...";
       try {
-        const lang = encodeURIComponent($("lang").value);
-        const res = await fetch(`/transcribe?lang=${lang}`, {
+        const lang = encodeURIComponent($("autoMic").checked ? "unknown" : $("lang").value);
+        const res = await fetch(`/transcribe?lang=${lang}&level=${level}`, {
           method: "POST",
           headers: { "Content-Type": mime },
           body: blob,

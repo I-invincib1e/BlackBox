@@ -144,7 +144,7 @@ def reply(scenario, question, language="English", history=None):
     return _chat(messages, temperature=0.4, max_tokens=180)
 
 
-def speak(text, code, speaker="shubh"):
+def speak(text, code, speaker="shubh", pace=1.05):
     """Synthesize speech WAV (base64) via Bulbul v3 REST API."""
     chosen = speaker if speaker in SPEAKERS else "shubh"
     out = _json(
@@ -154,13 +154,14 @@ def speak(text, code, speaker="shubh"):
             "language_code": code,
             "model": "bulbul:v3",
             "speaker": chosen,
+            "pace": pace,
             "output_audio_codec": "wav",
         },
     )
     return out["audios"][0]
 
 
-def transcribe(audio, mime_type="audio/webm", language_code="unknown", mode="codemix"):
+def transcribe(audio, mime_type="audio/webm", language_code="unknown", mode="codemix", keyterms=None):
     """Transcribe spoken audio bytes via Saaras v4 REST API."""
     base_mime = (mime_type or "audio/webm").split(";", 1)[0].strip().lower()
     if base_mime not in _MIME_EXTENSIONS:
@@ -172,6 +173,10 @@ def transcribe(audio, mime_type="audio/webm", language_code="unknown", mode="cod
         ("mode", mode),
         ("language_code", language_code or "unknown"),
     ]
+    if keyterms:
+        clean_terms = [str(t).strip()[:64] for t in keyterms if str(t).strip()][:50]
+        if clean_terms:
+            fields.append(("keyterms", json.dumps(clean_terms)))
     parts = [
         (
             f'--{mark}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
@@ -254,7 +259,13 @@ if __name__ == "__main__":
     audio_b64 = speak(line, "en-IN", speaker="priya")
     wav_bytes = base64.b64decode(audio_b64)
     print("2. speak wav bytes:", len(wav_bytes))
-    transcript = transcribe(wav_bytes, mime_type="audio/wav", language_code="en-IN", mode="transcribe")
+    transcript = transcribe(
+        wav_bytes,
+        mime_type="audio/wav",
+        language_code="en-IN",
+        mode="transcribe",
+        keyterms=["checkout", "errors", "TimeoutError", "pool.put"],
+    )
     print("3. transcribe:", transcript)
     ans = reply(scenarios[0], "When did the last deploy go out?", "English")
     print("4. reply:", ans)

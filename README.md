@@ -1,12 +1,12 @@
 # BlackBox
 
 Fix 5 escalating production incidents while your teammate calls you live on an incident bridge. Early levels have hints; the final incident has none.
-Built for the Sarvam Year-End Hackathon.
+Built for the **Sarvam Year-End Hackathon** (*Learn a New Skill* track).
 
 ## Sarvam AI Stack
 
-- **11 Languages (`bulbul:v3` + `saaras:v4` + `sarvam-105b-conversations`)**: English, Hindi, Bengali, Tamil, Telugu, Kannada, Malayalam, Marathi, Gujarati, Punjabi, and Odia.
-- **8 Caller Voices (`bulbul:v3`)**: `priya`, `shubh`, `kavya`, `rahul`, `simran`, `aditya`, `shreya`, `rohan`.
+- **11 Languages (`bulbul:v3` + `saaras:v4` + `sarvam-105b-conversations`)**: English, Hindi, Bengali, Tamil, Telugu, Kannada, Malayalam, Marathi, Gujarati, Punjabi, and Odia, plus **Auto-Mic** (`language_code="unknown"`, `codemix`) and per-incident **Saaras v4 `keyterms`** for accurate recognition of technical terms (`pool.put`, `TimeoutError`, `orders.email`, `AUDIT_BUFFER`, `OOMKilled`).
+- **8 Caller Voices (`bulbul:v3`)**: `priya`, `shubh`, `kavya`, `rahul`, `simran`, `aditya`, `shreya`, `rohan` with paced urgent delivery (`pace=1.05`).
 - **Two-Way Teammate Bridge (`POST /ask`)**: Speak or type follow-up questions about logs, metrics, or deploys; your teammate responds with voice grounded strictly in the incident telemetry.
 - **LLM Root-Cause Judge (`POST /fix`)**: `sarvam-105b-conversations` grades whether your spoken or typed explanation actually explains the mechanism rather than matching buzzwords.
 - **Post-Shift Debrief (`POST /debrief`)**: Generates and speaks a personalized SRE postmortem scorecard when all 5 incidents are resolved.

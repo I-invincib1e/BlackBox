@@ -21,7 +21,8 @@
       "Look at whether the connection count ever goes down.",
       "Trace what happens to the connection when the cart is empty."
     ],
-    "keywords": ["connection", "return", "leak", "finally", "pool"]
+    "keywords": ["connection", "return", "leak", "finally", "pool"],
+    "keyterms": ["pool.get", "pool.put", "try finally", "empty cart", "connection leak", "deploy v42"]
   },
   {
     "id": "slow",
@@ -44,7 +45,8 @@
     "hints": [
       "Look at the query execution time versus the indexes listed on the orders table."
     ],
-    "keywords": ["index", "slow", "email", "scan", "held"]
+    "keywords": ["index", "slow", "email", "scan", "held"],
+    "keyterms": ["orders.email", "SELECT", "4 million rows", "full table scan", "history"]
   },
   {
     "id": "cache",
@@ -67,7 +69,8 @@
     "hints": [
       "Look at how many keys exist in Redis and what key name get_profile passes to cache.get."
     ],
-    "keywords": ["key", "user_id", "shared", "user", "overwrite"]
+    "keywords": ["key", "user_id", "shared", "user", "overwrite"],
+    "keyterms": ["get_profile", "req.user_id", "cache.get", "cache.set", "Redis", "TTL"]
   },
   {
     "id": "retry",
@@ -90,7 +93,8 @@
     "hints": [
       "Compare inbound checkout traffic with outbound gateway calls and look at the loop condition."
     ],
-    "keywords": ["loop", "while", "backoff", "cap", "flood", "retry", "limit"]
+    "keywords": ["loop", "while", "backoff", "cap", "flood", "retry", "limit"],
+    "keyterms": ["while True", "gateway.post", "429", "Too Many Requests", "exponential backoff", "retry cap"]
   },
   {
     "id": "oom",
@@ -111,6 +115,7 @@
     ],
     "answer": 1,
     "hints": [],
-    "keywords": ["buffer", "memory", "oom", "unbounded", "flush", "append", "grow"]
+    "keywords": ["buffer", "memory", "oom", "unbounded", "flush", "append", "grow"],
+    "keyterms": ["AUDIT_BUFFER", "exit code 137", "OOMKilled", "raw_bytes", "flush", "memory leak"]
   }
 ]

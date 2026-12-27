@@ -54,6 +54,10 @@ class GameTest(unittest.TestCase):
             self.assertTrue(s["keywords"])
             res = game.check(idx, s["answer"], " ".join(s["keywords"]))
             self.assertTrue(res["solved"], f"Scenario {s['id']} should solve with keywords")
+            terms = game.stt_keyterms(idx)
+            self.assertTrue(1 <= len(terms) <= 50)
+            self.assertTrue(all(len(t) <= 64 for t in terms))
+            self.assertTrue(any(t in terms for t in s["keyterms"]))
 
     def test_wrong_fix_skips_judge(self):
         called = False
@@ -114,6 +118,7 @@ class SarvamTest(unittest.TestCase):
         self.assertEqual(captured[0][0], "https://api.sarvam.ai/text-to-speech")
         self.assertEqual(captured[0][1]["language_code"], "hi-IN")
         self.assertEqual(captured[0][1]["speaker"], "priya")
+        self.assertEqual(captured[0][1]["pace"], 1.05)
         self.assertEqual(captured[1][1]["speaker"], "shubh")
         self.assertNotIn("target_language_code", captured[0][1])
         self.assertEqual(captured[0][1]["model"], "bulbul:v3")
@@ -169,11 +174,18 @@ class SarvamTest(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {"SARVAM_API_KEY": "test-key"}):
             with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
-                text = sarvam.transcribe(b"RIFFdata", mime_type="audio/webm;codecs=opus", language_code="en-IN")
+                text = sarvam.transcribe(
+                    b"RIFFdata",
+                    mime_type="audio/webm;codecs=opus",
+                    language_code="en-IN",
+                    keyterms=["pool.put", "TimeoutError"],
+                )
 
         self.assertEqual(text, "empty cart skips pool.put")
         self.assertEqual(captured["url"], "https://api.sarvam.ai/speech-to-text")
         self.assertIn(b"saaras:v4", captured["body"])
+        self.assertIn(b'name="keyterms"', captured["body"])
+        self.assertIn(b'["pool.put", "TimeoutError"]', captured["body"])
         self.assertIn(b'filename="audio.webm"', captured["body"])
         self.assertIn(b"Content-Type: audio/webm", captured["body"])
 
@@ -304,7 +316,7 @@ class ServerTest(unittest.TestCase):
 
             with mock.patch("sarvam.transcribe", return_value="index missing on email") as m_stt:
                 req = urllib.request.Request(
-                    f"http://127.0.0.1:{self.port}/transcribe?lang=hi-IN",
+                    f"http://127.0.0.1:{self.port}/transcribe?lang=hi-IN&level=1",
                     data=b"webm-bytes",
                     headers={"Content-Type": "audio/webm;codecs=opus"},
                 )
@@ -316,6 +328,7 @@ class ServerTest(unittest.TestCase):
                 mime_type="audio/webm;codecs=opus",
                 language_code="hi-IN",
                 mode="codemix",
+                keyterms=game.stt_keyterms(1),
             )
 
             with mock.patch("sarvam.transcribe", return_value="missing index") as m_stt_en:
@@ -331,6 +344,23 @@ class ServerTest(unittest.TestCase):
                 mime_type="audio/webm",
                 language_code="en-IN",
                 mode="transcribe",
+                keyterms=game.stt_keyterms(None),
+            )
+
+            with mock.patch("sarvam.transcribe", return_value="empty cart") as m_stt_auto:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{self.port}/transcribe?lang=unknown&level=0",
+                    data=b"webm-bytes",
+                    headers={"Content-Type": "audio/webm"},
+                )
+                with urllib.request.urlopen(req, timeout=5) as res:
+                    self.assertEqual(res.status, 200)
+            m_stt_auto.assert_called_once_with(
+                b"webm-bytes",
+                mime_type="audio/webm",
+                language_code="unknown",
+                mode="codemix",
+                keyterms=game.stt_keyterms(0),
             )
 
 

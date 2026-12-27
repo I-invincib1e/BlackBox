@@ -130,10 +130,21 @@ class Handler(BaseHTTPRequestHandler):
             lang = qs.get("lang", ["unknown"])[0]
             if lang not in LANGS:
                 lang = "unknown"
+            level_raw = qs.get("level", [None])[0]
+            try:
+                level = int(level_raw) if level_raw is not None else None
+            except ValueError:
+                level = None
             mode = "transcribe" if lang == "en-IN" else "codemix"
             mime = self.headers.get("Content-Type", "audio/webm")
             try:
-                transcript = sarvam.transcribe(raw, mime_type=mime, language_code=lang, mode=mode)
+                transcript = sarvam.transcribe(
+                    raw,
+                    mime_type=mime,
+                    language_code=lang,
+                    mode=mode,
+                    keyterms=game.stt_keyterms(level),
+                )
                 return self.send({"text": transcript})
             except Exception as err:
                 print("Sarvam STT error:", err)

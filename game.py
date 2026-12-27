@@ -4,6 +4,34 @@ from pathlib import Path
 
 SCENARIOS = json.loads((Path(__file__).parent / "scenarios.json").read_text(encoding="utf-8"))
 EVIDENCE_KINDS = ("logs", "metrics", "code")
+BASE_KEYTERMS = (
+    "checkout",
+    "TimeoutError",
+    "database",
+    "connection pool",
+    "latency",
+    "deploy",
+    "Redis",
+    "index",
+    "cache",
+    "OOMKilled",
+    "backoff",
+)
+
+
+def stt_keyterms(level=None):
+    """Return up to 50 concise domain keyterms for Saaras v4 recognition."""
+    terms = list(BASE_KEYTERMS)
+    if level is not None and 0 <= level < len(SCENARIOS):
+        terms.extend(SCENARIOS[level].get("keyterms", []))
+    seen = set()
+    unique = []
+    for raw in terms:
+        term = str(raw).strip()[:64]
+        if term and term not in seen:
+            seen.add(term)
+            unique.append(term)
+    return unique[:50]
 
 
 def public(level):
