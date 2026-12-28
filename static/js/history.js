@@ -127,6 +127,10 @@ export function pickRecommendedNext() {
 
 export function renderHistoryPanel() {
   const { runs, mastery } = getLocalHistory();
+  const details = $("historyDetails");
+  if (details && runs.length > 0 && !details.dataset.userToggled) {
+    details.open = true;
+  }
   $("historySummary").textContent = `${runs.length} Run${runs.length === 1 ? "" : "s"}`;
   $("clearHistoryBtn").hidden = runs.length === 0 && Object.keys(mastery).length === 0;
   $("kpiRuns").textContent = String(runs.length);

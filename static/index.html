@@ -89,21 +89,23 @@
     </div>
 
     <section class="summary-section">
-      <div class="panel-label">
-        <span>Performance &amp; Learning History</span>
-        <div style="display:flex;align-items:center;gap:8px">
-          <span id="historySummary">0 Runs</span>
-          <button type="button" id="clearHistoryBtn" style="padding:3px 8px;font-size:0.7rem" hidden>Clear</button>
+      <details id="historyDetails" class="history-details">
+        <summary class="panel-label history-summary">
+          <span>Performance &amp; Learning History</span>
+          <span style="display:flex;align-items:center;gap:8px">
+            <span id="historySummary">0 Runs</span>
+            <button type="button" id="clearHistoryBtn" style="padding:3px 8px;font-size:0.7rem" hidden>Clear</button>
+          </span>
+        </summary>
+        <div class="kpi-grid">
+          <div class="kpi"><span>Shifts Completed</span><strong id="kpiRuns">0</strong></div>
+          <div class="kpi"><span>Best Score</span><strong id="kpiBest">0</strong></div>
+          <div class="kpi"><span>Clean Solve Rate</span><strong id="kpiClean">0%</strong></div>
+          <div class="kpi"><span>Interview Readiness</span><strong id="kpiReadiness">Not Assessed</strong></div>
         </div>
-      </div>
-      <div class="kpi-grid">
-        <div class="kpi"><span>Shifts Completed</span><strong id="kpiRuns">0</strong></div>
-        <div class="kpi"><span>Best Score</span><strong id="kpiBest">0</strong></div>
-        <div class="kpi"><span>Clean Solve Rate</span><strong id="kpiClean">0%</strong></div>
-        <div class="kpi"><span>Interview Readiness</span><strong id="kpiReadiness">Not Assessed</strong></div>
-      </div>
-      <div id="masteryList" class="mastery-row"></div>
-      <div id="historyBody" class="panel" style="padding:10px 14px"></div>
+        <div id="masteryList" class="mastery-row"></div>
+        <div id="historyBody" class="panel" style="padding:10px 14px"></div>
+      </details>
     </section>
   </main>
 
@@ -185,6 +187,7 @@
           </div>
         </div>
         <div class="pane-body">
+          <div id="telemetryPrimer" class="feedback-banner warn" hidden></div>
           <div id="out" class="code-view" aria-live="polite">
             <div style="color:var(--muted)">Select Logs, Metrics, or Code to inspect telemetry.</div>
           </div>

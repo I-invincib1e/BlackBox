@@ -645,7 +645,7 @@ document.querySelectorAll("[data-k]").forEach(btn => {
       showingTranslation = false;
       updateTranslateBtn();
       renderLinesInto($("out"), r.text, kind);
-      guide.onEvidenceOpened();
+      guide.onEvidenceOpened(kind);
       if (kind === "metrics") guide.onShellOrMetricsAfterConsequence();
     } catch (err) {
       setResult(err.message, "err");
@@ -1000,7 +1000,14 @@ $("lang").onchange = () => {
   }
 };
 $("speaker").onchange = () => { if (!$("game").hidden) updateHud(); };
-$("clearHistoryBtn").onclick = () => clearAllHistory();
+$("clearHistoryBtn").onclick = e => {
+  e.preventDefault();
+  e.stopPropagation();
+  clearAllHistory();
+};
+$("historyDetails")?.addEventListener("toggle", () => {
+  $("historyDetails").dataset.userToggled = "1";
+});
 
 renderHistoryPanel();
 syncHistoryFromServer();

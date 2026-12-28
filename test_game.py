@@ -519,6 +519,8 @@ class ServerTest(unittest.TestCase):
         self.assertIn(b"/static/styles.css", html)
         self.assertIn(b"/static/app.js", html)
         self.assertIn(b"startGuided", html)
+        self.assertIn(b"historyDetails", html)
+        self.assertIn(b"telemetryPrimer", html)
         self.assertIn(b"1. Incident Resolution", html)
         self.assertIn(b"2. Technical Reasoning", html)
         self.assertIn(b"3. Interview Performance", html)
