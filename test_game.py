@@ -225,12 +225,13 @@ class SarvamTest(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {"SARVAM_API_KEY": "test-key"}):
             with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
-                out1 = sarvam.speak("Server is down", "hi-IN", speaker="priya")
+                out1 = sarvam.speak("Check `pool.put` **logs**", "hi-IN", speaker="priya")
                 out2 = sarvam.speak("Server is down", "ta-IN", speaker="unknown_voice")
 
         self.assertEqual(out1, "QUJD")
         self.assertEqual(out2, "QUJD")
         self.assertEqual(captured[0][0], "https://api.sarvam.ai/text-to-speech")
+        self.assertEqual(captured[0][1]["text"], "Check pool.put logs")
         self.assertEqual(captured[0][1]["language_code"], "hi-IN")
         self.assertEqual(captured[0][1]["speaker"], "priya_hi_recovery")
         self.assertEqual(captured[0][1]["pace"], 1.06)
@@ -302,6 +303,22 @@ class SarvamTest(unittest.TestCase):
         self.assertTrue(grade["passed"])
         self.assertEqual(grade["bonus"], 250)
         self.assertEqual(grade["rubric"]["production_safety"], 4)
+
+    def test_reply_strips_markdown_and_avoids_spoiler_leak(self):
+        captured = []
+
+        def fake_urlopen(req, timeout=30):
+            captured.append(json.loads(req.data.decode("utf-8")))
+            return _FakeResponse({"choices": [{"message": {"content": "Check `Logs` tab and **Metrics** now."}}]})
+
+        with mock.patch.dict(os.environ, {"SARVAM_API_KEY": "test-key"}):
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                out = sarvam.reply(game.SCENARIOS[0], "What is broken?", "Hindi")
+
+        self.assertEqual(out, "Check Logs tab and Metrics now.")
+        sys_msg = captured[0]["messages"][0]["content"]
+        self.assertIn("zero markdown or backticks", sys_msg)
+        self.assertIn("Never reveal the root cause", sys_msg)
 
     def test_teammate_reply_judge_and_debrief_use_v2_chat_completions(self):
         calls = []
@@ -376,6 +393,9 @@ class ServerTest(unittest.TestCase):
         cls.port = cls.httpd.server_address[1]
         cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
+
+    def setUp(self):
+        game._IP_WINDOWS.clear()
 
     @classmethod
     def tearDownClass(cls):
@@ -869,6 +889,47 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(h_code, 200)
                 ev_code, _ = self._request("/evidence", {"level": 0, "kind": "logs", "session_id": "rl2"}, extra_headers=ip_c)
                 self.assertEqual(ev_code, 200)
+
+    def test_english_hindi_and_codemix_voice_pipeline_routes(self):
+        with mock.patch.dict(os.environ, {"SARVAM_API_KEY": "test-key"}):
+            for lang, mode, transcript, reply_text, expected_lang in (
+                ("en-IN", "transcribe", "What are metrics showing?", "DB pool is pinned at 10/10.", "en-IN"),
+                ("hi-IN", "codemix", "चेकआउट पूल में क्या दिख रहा है?", "Logs में TimeoutError दिख रहा है।", "hi-IN"),
+                ("unknown", "codemix", "Empty cart pe error aa raha hai", "Logs और Metrics tab check karo.", "hi-IN"),
+            ):
+                with mock.patch("sarvam.transcribe", return_value=transcript) as m_stt:
+                    with mock.patch("sarvam.identify_language", return_value={"language_code": expected_lang, "script_code": "Latn"}):
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{self.port}/transcribe?lang={lang}&level=0",
+                            data=b"wav-bytes",
+                            headers={"Content-Type": "audio/wav"},
+                        )
+                        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                        with opener.open(req, timeout=5) as res:
+                            stt_json = json.loads(res.read())
+                            self.assertEqual(stt_json["text"], transcript)
+                m_stt.assert_called_once()
+                self.assertEqual(m_stt.call_args.kwargs["mode"], mode)
+
+                with mock.patch("sarvam.reply", return_value=reply_text):
+                    with mock.patch("sarvam.identify_language", return_value={"language_code": expected_lang, "script_code": "Latn"}):
+                        with mock.patch("sarvam.speak", return_value="V0FW") as m_tts:
+                            st, body = self._request(
+                                "/ask",
+                                {
+                                    "level": 0,
+                                    "question": transcript,
+                                    "lang": "en-IN" if lang == "unknown" else lang,
+                                    "auto_lang": lang == "unknown",
+                                    "speaker": "ishita_enhi_companion",
+                                },
+                            )
+                self.assertEqual(st, 200)
+                parsed = json.loads(body)
+                self.assertEqual(parsed["mode"], "voice")
+                self.assertEqual(parsed["audio"], "V0FW")
+                self.assertEqual(parsed["lang"], expected_lang)
+                self.assertEqual(m_tts.call_args.args[1], expected_lang)
 
 
 if __name__ == "__main__":

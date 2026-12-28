@@ -44,7 +44,7 @@ Verifies `teammate` (`/v2/chat/completions`), `speak` (`bulbul:v4-flash`), `tran
 Includes `Dockerfile`, `Dockerfile.vercel`, `.dockerignore`, `render.yaml`, and `railway.toml`. `server.py` binds to `HOST` (`0.0.0.0`) and `PORT` (default `8000`) and exposes `GET /health`.
 
 - **Vercel Containers (Live)**: `https://blackbox-console-lake.vercel.app` (uses `Dockerfile.vercel` with `PORT=80`, `BLACKBOX_DB=/tmp/blackbox.db`, `BLACKBOX_TRUST_PROXY=1`).
-- **Rate Limits**: All Sarvam-backed routes enforce per-IP (`BLACKBOX_IP_RPM=40`, `BLACKBOX_IP_DAILY=250`) and persisted global daily (`BLACKBOX_GLOBAL_DAILY=2000`) caps using proxy-safe `X-Forwarded-For` extraction (`BLACKBOX_TRUST_PROXY=auto`, `BLACKBOX_PROXY_HOPS=1`).
+- **Rate Limits**: All Sarvam-backed routes enforce per-IP (`BLACKBOX_IP_RPM=60`, `BLACKBOX_IP_DAILY=250`) and persisted global daily (`BLACKBOX_GLOBAL_DAILY=2000`) caps using proxy-safe `X-Forwarded-For` extraction (`BLACKBOX_TRUST_PROXY=auto`, `BLACKBOX_PROXY_HOPS=1`).
 - **Render**: Create a Web Service / Blueprint from the repo, add `SARVAM_API_KEY` in Environment Variables, and deploy.
 - **Railway**: Create a Project from the GitHub repo, add `SARVAM_API_KEY` under Variables, and deploy.
 

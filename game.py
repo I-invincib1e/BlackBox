@@ -1125,7 +1125,7 @@ def _env_int(name, default):
 def check_rate_limit(client_ip, cost=1, now=None):
     """Enforce per-IP sliding window + daily cap and persisted global daily cap."""
     ts = float(now if now is not None else time.time())
-    ip_rpm = _env_int("BLACKBOX_IP_RPM", 40)
+    ip_rpm = _env_int("BLACKBOX_IP_RPM", 60)
     ip_daily = _env_int("BLACKBOX_IP_DAILY", 250)
     global_daily = _env_int("BLACKBOX_GLOBAL_DAILY", 2000)
 
