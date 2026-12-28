@@ -1,4 +1,6 @@
 """Run: python server.py  then open http://localhost:8000"""
+from email.parser import BytesParser
+from email.policy import default as EMAIL_POLICY
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -36,6 +38,7 @@ SENIORITIES = ("Junior", "Senior", "Staff")
 SARVAM_ROUTES = frozenset(
     {
         "/transcribe",
+        "/postmortem-drill",
         "/start",
         "/generate",
         "/exec",
@@ -48,6 +51,7 @@ SARVAM_ROUTES = frozenset(
     }
 )
 MAX_AUDIO_BYTES = 3_000_000
+MAX_PDF_BYTES = 4_000_000
 MAX_TEXT_CHARS = 2_000
 
 
@@ -186,9 +190,57 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", 0))
         except ValueError:
             return self.send({"error": "invalid content-length"}, status=400)
-        if size < 0 or size > MAX_AUDIO_BYTES:
-            return self.send({"error": "too large"}, status=413)
+        limit = MAX_PDF_BYTES if path == "/postmortem-drill" else MAX_AUDIO_BYTES
+        if size < 0 or size > limit:
+            return self.send({"error": f"Payload too large (max {limit // 1_000_000} MB)."}, status=413)
         raw = self.rfile.read(size)
+
+        if path == "/postmortem-drill":
+            if not sarvam.has_key():
+                return self.send({"error": "Postmortem PDF drill generation requires SARVAM_API_KEY."}, status=503)
+            if not raw:
+                return self.send({"error": "No PDF uploaded."}, status=400)
+            ctype = self.headers.get("Content-Type", "application/pdf")
+            pdf_bytes = raw
+            if ctype.lower().startswith("multipart/form-data"):
+                pdf_bytes = b""
+                parsed_msg = BytesParser(policy=EMAIL_POLICY).parsebytes(
+                    f"Content-Type: {ctype}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1", errors="ignore") + raw
+                )
+                for part in parsed_msg.iter_parts():
+                    if part.get_param("name", header="Content-Disposition") == "file" or part.get_filename():
+                        pdf_bytes = part.get_payload(decode=True) or b""
+                        break
+            if not pdf_bytes or not pdf_bytes.startswith(b"%PDF-"):
+                return self.send({"error": "Upload must be a valid PDF file."}, status=400)
+            if len(pdf_bytes) > MAX_PDF_BYTES:
+                return self.send({"error": "PDF too large (max 4 MB)."}, status=413)
+
+            qs = parse_qs(parsed.query)
+            lang = qs.get("lang", ["en-IN"])[0]
+            if lang not in LANGS:
+                lang = "en-IN"
+            speaker = sarvam.resolve_speaker(qs.get("speaker", ["ishita_enhi_companion"])[0])
+            seniority = qs.get("seniority", ["Senior"])[0]
+            if seniority not in SENIORITIES:
+                seniority = "Senior"
+            session_id = _session_field({"session_id": qs.get("session_id", [None])[0]})
+            try:
+                doc_text = sarvam.extract_document_text(pdf_bytes, language=lang)
+                raw_scen = sarvam.generate_scenario_from_postmortem(doc_text, seniority=seniority)
+                sid, scen = game.register_scenario(raw_scen)
+            except ValueError as err:
+                return self.send({"error": str(err)}, status=400)
+            except Exception as err:
+                print("Sarvam postmortem PDF error:", err)
+                return self.send({"error": "Could not extract or build a drill from that PDF."}, status=502)
+            state = game.init_session(sid, session_id=session_id)
+            s = game.public(sid, session_id=session_id)
+            return self.send(
+                s
+                | voice(scen["call"], lang, speaker=speaker)
+                | {"sarvam": True, "state": state}
+            )
 
         if path == "/transcribe":
             if not sarvam.has_key():

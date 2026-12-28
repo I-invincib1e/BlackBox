@@ -205,6 +205,7 @@ function setBusy(state) {
   $("start").disabled = state;
   $("startGuided").disabled = state;
   $("genBtn").disabled = state;
+  if ($("pdfDrillBtn")) $("pdfDrillBtn").disabled = state;
   $("apply").disabled = state;
   $("continueUngraded").disabled = state;
   $("submitDefense").disabled = state;
@@ -548,6 +549,54 @@ $("genForm").onsubmit = e => { e.preventDefault(); launchCustom($("topicInput").
 document.querySelectorAll("[data-topic]").forEach(btn => {
   btn.onclick = () => { $("topicInput").value = btn.dataset.topic; launchCustom(btn.dataset.topic); };
 });
+
+async function launchPostmortemPdf(file) {
+  if (!file || busy) return;
+  if (file.size > 4_000_000) {
+    setGlobalErr("PDF must be 4 MB or smaller.");
+    return;
+  }
+  setBusy(true);
+  $("pdfDrillBtn").textContent = "Parsing PDF (Sarvam Doc AI)...";
+  setGlobalErr("");
+  sessionId = createSessionId();
+  isCustomRun = true;
+  isGuidedRun = false;
+  guide.stop();
+  customTopic = file.name.replace(/\.pdf$/i, "").slice(0, 60) || "Postmortem PDF";
+  wrong = 0; totalHints = 0; score = 0; gradedCount = 0; ungradedCount = 0; ungradedInterviewCount = 0;
+  rubrics = []; timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
+  setResult("");
+  try {
+    const qs = new URLSearchParams({
+      seniority: $("seniority").value,
+      lang: $("lang").value,
+      speaker: $("speaker").value,
+      session_id: sessionId,
+    });
+    const res = await fetch(`/postmortem-drill?${qs.toString()}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/pdf" },
+      body: file,
+    });
+    const s = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(s.error || "Could not parse PDF.");
+    showIncomingCallModal(s);
+  } catch (err) {
+    setGlobalErr(err.message || "Could not build drill from PDF.");
+  } finally {
+    $("pdfDrillBtn").textContent = "Drill from Postmortem PDF (max 4 MB)";
+    if ($("pdfInput")) $("pdfInput").value = "";
+    setBusy(false);
+    updateHintControls();
+  }
+}
+
+$("pdfDrillBtn").onclick = () => $("pdfInput")?.click();
+$("pdfInput").onchange = e => {
+  const file = e.target.files?.[0];
+  if (file) launchPostmortemPdf(file);
+};
 
 $("backLabHud").onclick = goHome;
 $("backLabEnd").onclick = goHome;

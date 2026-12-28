@@ -9,7 +9,7 @@ Built for the **Sarvam Year-End Hackathon** (*Learn a New Skill* track).
 
 ## Why BlackBox
 
-- **Infinite Custom Incident Lab (`POST /generate`)**: Type *any* tech stack or outage (`Kubernetes CrashLoopBackOff`, `Postgres Deadlock`, `Redis Stampede`, `Kafka Lag`) + seniority (`Junior`, `Senior`, `Staff`) — `sarvam-105b-conversations` (`json_schema`) generates a full, voice-acted incident drill on demand.
+- **Infinite Custom Incident Lab (`POST /generate`) & Drill from Your Postmortem (`POST /postmortem-drill`)**: Type *any* tech stack or upload an incident postmortem PDF (up to 4 MB) — **Sarvam Document AI (`/doc-ai/v1/job/parse`)** extracts the document safely as untrusted data and `sarvam-105b-conversations` builds a voice-acted debugging drill from it.
 - **Interactive Diagnostic Shell (`POST /exec`)**: Don't just read static tabs — run real CLI diagnostics (`git log -n 3`, `top`, `curl -i /health`, `EXPLAIN`, `kubectl get pods`) inside the terminal and get telemetry-consistent stdout/stderr.
 - **Unified Simulation State & Consequences (`POST /fix`, `POST /exec`, `POST /evidence`, `POST /ask`)**: Every subsystem reads the same authoritative server-side session state (`sessions` SQLite table). Deploying a wrong fix—such as raising DB pool size to `100/100`—immediately mutates health, error rates, live logs, telemetry metrics, diagnostic `top`/`tail`/`curl` shell output, and AI teammate responses together.
 - **Spoiler-Free Mastery & Persistent History (`SQLite` + `/history`)**: Tracks completed shifts, custom drills, Personal Best scores, clean-solve percentages, interview readiness trends, and custom scenarios in `blackbox.db`. Mastery tags show broad domain areas (`Database Pool`, `SQL Querying`, `Caching`, `Reliability`, `Runtime Memory`) before an incident is attempted and reveal exact skills only after practice.
@@ -53,7 +53,7 @@ Includes `Dockerfile`, `Dockerfile.vercel`, `.dockerignore`, `render.yaml`, and 
 - `scenarios.json` — five built-in escalating production incidents (`pool`, `slow`, `cache`, `retry`, `oom`)
 - `game.py` — scenario validation, SQLite persistence (`custom_scenarios`, `sessions`, `runs`, `mastery`), causal fallback checks & offline simulation
 - `sarvam.py` — stdlib Sarvam AI client (generator, shell sim, interview probe/grade, chat v2, `bulbul:v4-flash`, `saaras:v4` + `keyterms`, `/text-lid`, `mayura:v1`, `.env` loader)
-- `server.py` — host-ready HTTP server (`/`, `/health`, `/history`, `/start`, `/generate`, `/evidence`, `/tick`, `/exec`, `/hint`, `/ask`, `/translate`, `/fix`, `/interview`, `/debrief`, `/transcribe`)
+- `server.py` — host-ready HTTP server (`/`, `/health`, `/history`, `/start`, `/generate`, `/postmortem-drill`, `/evidence`, `/tick`, `/exec`, `/hint`, `/ask`, `/translate`, `/fix`, `/interview`, `/debrief`, `/transcribe`)
 - `static/index.html` — semantic HTML shell (Mission Control, Glassmorphism Call Modal, 3-Pane Workspace with Focus Mode, Postmortem Report)
 - `static/styles.css` — Industrial Minimalist + Technical Swiss + Glassmorphism stylesheet
 - `static/app.js` + `static/js/{api,voice,terminal,history,guide}.js` — modular vanilla ES frontend client (session sync, focus toggles, 6-step guided walkthrough, audio/mic recording, consequences & history)
