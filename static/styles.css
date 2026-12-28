@@ -578,6 +578,8 @@
   }
   .msg.you { align-self: flex-end; max-width: 92%; border-color: rgba(88, 155, 255, 0.35); background: rgba(88, 155, 255, 0.08); }
   .msg.alert { border-color: rgba(255, 178, 36, 0.45); background: rgba(255, 178, 36, 0.06); }
+  .msg.checkin { border-color: rgba(48, 209, 88, 0.4); background: rgba(48, 209, 88, 0.06); }
+  #checkinBtn { border-color: rgba(88, 155, 255, 0.45); color: var(--blue); }
   .msg-meta {
     display: flex;
     justify-content: space-between;

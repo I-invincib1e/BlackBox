@@ -521,6 +521,8 @@ class ServerTest(unittest.TestCase):
         self.assertIn(b"startGuided", html)
         self.assertIn(b"historyDetails", html)
         self.assertIn(b"telemetryPrimer", html)
+        self.assertIn(b"noTimer", html)
+        self.assertIn(b"checkinBtn", html)
         self.assertIn(b"1. Incident Resolution", html)
         self.assertIn(b"2. Technical Reasoning", html)
         self.assertIn(b"3. Interview Performance", html)
@@ -930,7 +932,7 @@ class ServerTest(unittest.TestCase):
     def test_rate_limits_and_global_daily_cap_on_all_sarvam_routes(self):
         self.assertEqual(
             server.SARVAM_ROUTES,
-            frozenset({"/transcribe", "/postmortem-drill", "/start", "/generate", "/exec", "/hint", "/ask", "/translate", "/fix", "/interview", "/debrief"}),
+            frozenset({"/transcribe", "/postmortem-drill", "/start", "/generate", "/exec", "/hint", "/ask", "/checkin", "/translate", "/fix", "/interview", "/debrief"}),
         )
         with tempfile.TemporaryDirectory() as tmp_dir:
             isolated_db = str(Path(tmp_dir) / "ratelimit.db")
@@ -964,6 +966,7 @@ class ServerTest(unittest.TestCase):
                     ("/exec", {"level": 0, "command": "top"}),
                     ("/hint", {"level": 0, "used": 0, "lang": "en-IN"}),
                     ("/ask", {"level": 0, "question": "status?"}),
+                    ("/checkin", {"phase": "ask", "level": 0}),
                     ("/translate", {"text": "hi", "target": "hi-IN"}),
                     ("/fix", {"level": 0, "fix": 0, "reason": "test"}),
                     ("/interview", {"phase": "probe", "level": 0, "fix": 0}),
@@ -1195,11 +1198,101 @@ class ServerTest(unittest.TestCase):
             req = urllib.request.Request("https://api.sarvam.ai/v2/chat/completions")
             err = urllib.error.HTTPError(req.full_url, 500, "Server Error", {}, None)
             err.read = lambda: b"Failed auth with token sk_live_secret_123456 inside body"
-            with mock.patch("urllib.request.urlopen", side_effect=err):
-                with self.assertRaises(RuntimeError) as ctx:
-                    sarvam._chat([{"role": "user", "content": "hi"}])
-                self.assertNotIn("sk_live_secret_123456", str(ctx.exception))
-                self.assertIn("[redacted-key]", str(ctx.exception))
+            with err:
+                with mock.patch("urllib.request.urlopen", side_effect=err):
+                    with self.assertRaises(RuntimeError) as ctx:
+                        sarvam._chat([{"role": "user", "content": "hi"}])
+                    self.assertNotIn("sk_live_secret_123456", str(ctx.exception))
+                    self.assertIn("[redacted-key]", str(ctx.exception))
+
+    def test_incident_communication_checkin_grounded_multilingual_and_offline(self):
+        # Offline mode asks grounded state question and returns ungraded with self-check
+        with mock.patch.dict(os.environ, {"SARVAM_API_KEY": ""}, clear=False):
+            st_start, _ = self._request("/start", {"level": 0, "lang": "en-IN", "session_id": "chk_off"})
+            self.assertEqual(st_start, 200)
+            st_ask, ask_body = self._request("/checkin", {"phase": "ask", "level": 0, "topic": "affected", "session_id": "chk_off"})
+            self.assertEqual(st_ask, 200)
+            ask_json = json.loads(ask_body)
+            self.assertEqual(ask_json["topic"], "affected")
+            self.assertIn("checkout-api", ask_json["text"])
+            self.assertIn("62%", ask_json["text"])
+            self.assertNotIn("try/finally", ask_json["text"])
+
+            # Stub / dismissive update is rejected cleanly
+            st_bad, bad_body = self._request(
+                "/checkin",
+                {"phase": "answer", "level": 0, "topic": "affected", "question": ask_json["text"], "answer": "db never", "session_id": "chk_off"},
+            )
+            self.assertEqual(st_bad, 200)
+            self.assertEqual(json.loads(bad_body)["status"], "rejected")
+
+            # Valid offline status update returns fair ungraded + self_check
+            st_off, off_body = self._request(
+                "/checkin",
+                {
+                    "phase": "answer",
+                    "level": 0,
+                    "topic": "affected",
+                    "question": ask_json["text"],
+                    "answer": "Checkout requests are hitting 62% errors while pool is pinned, cause still being verified in code.",
+                    "session_id": "chk_off",
+                },
+            )
+            self.assertEqual(st_off, 200)
+            off_json = json.loads(off_body)
+            self.assertEqual(off_json["status"], "ungraded")
+            self.assertTrue(off_json["ungraded"])
+            self.assertIsNone(off_json["rubric"])
+            self.assertTrue(off_json["self_check"])
+
+        # Online mocked Sarvam evaluates 5 dimensions across English, Marathi, and code-mixed spoken/typed updates
+        captured_prompts = []
+
+        def fake_chat(messages, **kwargs):
+            captured_prompts.append(messages)
+            if len(captured_prompts) == 1:
+                return "Checkout error rate is 62% right now. Which endpoints are affected and what remains uncertain?"
+            return json.dumps(
+                {
+                    "passed": True,
+                    "evidence_used": 5,
+                    "technical_accuracy": 5,
+                    "handling_uncertainty": 4,
+                    "decision_safety": 5,
+                    "communication_clarity": 4,
+                    "feedback": "Clear summary grounded in observed pool saturation and explicit next verification check.",
+                }
+            )
+
+        with mock.patch.dict(os.environ, {"SARVAM_API_KEY": "test-key"}, clear=False):
+            with mock.patch("sarvam._chat", side_effect=fake_chat):
+                with mock.patch("sarvam.speak", return_value="V0FW"):
+                    st_q, q_body = self._request("/checkin", {"phase": "ask", "level": 0, "topic": "uncertain", "lang": "mr-IN", "session_id": "chk_on"})
+                    self.assertEqual(st_q, 200)
+                    q_json = json.loads(q_body)
+                    self.assertEqual(q_json["audio"], "V0FW")
+
+                with mock.patch("sarvam.identify_language", return_value={"language_code": "mr-IN", "script_code": "Deva"}):
+                    st_a, a_body = self._request(
+                        "/checkin",
+                        {
+                            "phase": "answer",
+                            "level": 0,
+                            "topic": "uncertain",
+                            "question": q_json["text"],
+                            "answer": "चेकआउट सर्व्हिसवर ६२% त्रुटी येत आहेत आणि पूल भरला आहे, पण कोणत्या कोड ब्रँचमुळे लीक होतो ते तपासत आहोत.",
+                            "lang": "en-IN",
+                            "auto_lang": True,
+                            "session_id": "chk_on",
+                        },
+                    )
+            self.assertEqual(st_a, 200)
+            a_json = json.loads(a_body)
+            self.assertTrue(a_json["passed"])
+            self.assertEqual(a_json["lang"], "mr-IN")
+            self.assertEqual(set(a_json["rubric"].keys()), {"evidence_used", "technical_accuracy", "handling_uncertainty", "decision_safety", "communication_clarity"})
+            self.assertIn("Do NOT penalize accents, grammar", captured_prompts[1][0]["content"])
+            self.assertIn("never reveal the root cause", captured_prompts[0][0]["content"])
 
 
 if __name__ == "__main__":

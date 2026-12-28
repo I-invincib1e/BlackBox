@@ -30,8 +30,24 @@ let isGuidedRun = false, inDefensePhase = false;
 let selectedFix = 0, seen = new Set(), history = [], shellLog = [], rubrics = [];
 let currentKind = "", currentText = "", translatedText = "", showingTranslation = false, currentCallText = "";
 let serviceHealth = 48, errorRate = 62, currentTitle = "";
-let timelineEvents = [], decisionLog = [], reasoningEntries = [], interviewFeedbacks = [], pendingScenario = null;
+let timelineEvents = [], decisionLog = [], reasoningEntries = [], interviewFeedbacks = [], checkinFeedbacks = [], pendingScenario = null;
+let activeCheckin = null;
 let busy = false, shiftStart = 0, clockTimer = null, slaTicks = 0, debriefAudio = null;
+
+function setCheckinMode(checkin = null) {
+  activeCheckin = checkin;
+  const banner = $("checkinBanner");
+  if (banner) banner.hidden = !checkin;
+  $("askInput").placeholder = checkin ? "Speak or type check-in status..." : "Ask teammate...";
+  $("askBtn").textContent = checkin ? "Send Update" : "Ask";
+}
+
+function syncTimerHudLabel() {
+  const paused = Boolean($("noTimer")?.checked);
+  const btn = $("toggleTimerHud");
+  if (btn) btn.textContent = paused ? "Resume Timer" : "Pause Timer";
+  if (paused) $("clock").textContent = "No Limit";
+}
 
 function resetRunMetrics({ custom = false, guided = false, topic = "" } = {}) {
   sessionId = createSessionId();
@@ -41,7 +57,8 @@ function resetRunMetrics({ custom = false, guided = false, topic = "" } = {}) {
   if (!guided) guide.stop();
   level = 0; wrong = 0; totalHints = 0; score = 0;
   gradedCount = 0; ungradedCount = 0; ungradedInterviewCount = 0;
-  rubrics = []; timelineEvents = []; decisionLog = []; reasoningEntries = []; interviewFeedbacks = [];
+  setCheckinMode(null);
+  rubrics = []; timelineEvents = []; decisionLog = []; reasoningEntries = []; interviewFeedbacks = []; checkinFeedbacks = [];
   setResult("");
 }
 
@@ -85,9 +102,14 @@ function startClock() {
   if (clockTimer) clearInterval(clockTimer);
   shiftStart = Date.now();
   slaTicks = 0;
-  $("clock").textContent = "00:00";
+  syncTimerHudLabel();
+  if (!$("noTimer")?.checked) $("clock").textContent = "00:00";
   clockTimer = setInterval(() => {
     const sec = elapsedSec();
+    if ($("noTimer")?.checked) {
+      $("clock").textContent = "No Limit";
+      return;
+    }
     $("clock").textContent = fmtTime(sec);
     if (!$("game").hidden && $("defensePane").hidden && sec > 0 && Math.floor(sec / 15) > slaTicks) {
       slaTicks = Math.floor(sec / 15);
@@ -234,6 +256,8 @@ function enterIncidentUI(s, playCallAudio = true) {
   incidentWrong = 0;
   inDefensePhase = false;
   pendingUngradedNote = "";
+  setCheckinMode(null);
+  syncTimerHudLabel();
   hintsLeft = s.hints_left;
   seen.clear();
   history = [];
@@ -504,8 +528,10 @@ async function showDebrief() {
     })
   );
 
-  if (avgRubric && interviewFeedbacks.length) {
-    $("reportCompetency").textContent = interviewFeedbacks.join(" ");
+  if (avgRubric && (interviewFeedbacks.length || checkinFeedbacks.length)) {
+    $("reportCompetency").textContent = [...checkinFeedbacks, ...interviewFeedbacks].join(" ");
+  } else if (checkinFeedbacks.length) {
+    $("reportCompetency").textContent = checkinFeedbacks.join(" ");
   } else if (gradedCount === 0 && ungradedCount > 0) {
     $("reportCompetency").textContent = `Completed ${ungradedCount} ungraded incident(s) without Sarvam AI judging (0 pts awarded). Run with SARVAM_API_KEY for graded feedback and bonus scoring.`;
   } else {
@@ -708,9 +734,73 @@ $("translateBtn").onclick = async () => {
   }
 };
 
+async function triggerCheckin() {
+  if (busy) return;
+  setBusy(true);
+  try {
+    const r = await post("/checkin", {
+      phase: "ask",
+      level,
+      session_id: sessionId,
+      lang: $("lang").value,
+      speaker: $("speaker").value,
+    });
+    applyServerState(r.state);
+    setCheckinMode({ question: r.text, topic: r.topic || "" });
+    addMessage("teammate", `${speakerName()} · Check-in`, r.text, r.audio, "alert");
+    history.push({ role: "assistant", content: r.text });
+    $("askInput").focus();
+  } catch (err) {
+    setResult(err.message || "Check-in unavailable.", "err");
+  } finally {
+    setBusy(false);
+    updateHintControls();
+  }
+}
+
 async function askTeammate(question, overrideLang = null) {
   const q = question.trim();
   if (!q || busy) return;
+  if (activeCheckin) {
+    addMessage("you", "You · Check-in", q);
+    $("askInput").value = "";
+    setBusy(true);
+    try {
+      const r = await post("/checkin", {
+        phase: "answer",
+        level,
+        session_id: sessionId,
+        topic: activeCheckin.topic,
+        question: activeCheckin.question,
+        answer: q,
+        lang: overrideLang || $("lang").value,
+        auto_lang: !overrideLang && $("autoMic").checked,
+      });
+      applyServerState(r.state);
+      if (r.status === "rejected") {
+        addMessage("teammate", `${speakerName()} · Needs Detail`, r.feedback, null, "alert");
+        setResult(r.feedback, "err");
+      } else if (r.ungraded) {
+        const msg = `${r.feedback} ${r.self_check || ""}`.trim();
+        addMessage("teammate", `${speakerName()} · Check-in (Ungraded)`, msg, null, "checkin");
+        checkinFeedbacks.push(`Check-in (Ungraded): ${r.self_check || r.feedback}`);
+        setCheckinMode(null);
+      } else if (r.rubric) {
+        const rb = r.rubric;
+        const dims = `Evidence ${rb.evidence_used}/5 · Accuracy ${rb.technical_accuracy}/5 · Uncertainty ${rb.handling_uncertainty}/5 · Safety ${rb.decision_safety}/5 · Clarity ${rb.communication_clarity}/5`;
+        addMessage("teammate", `${speakerName()} · Check-in Review`, `${dims}\n${r.feedback}`, null, "checkin");
+        checkinFeedbacks.push(`Check-in (${r.passed ? "Pass" : "Review"}): ${r.feedback}`);
+        setCheckinMode(null);
+      }
+      logTimeline("Check-in update submitted");
+    } catch (err) {
+      setResult(err.message || "Could not evaluate check-in.", "err");
+    } finally {
+      setBusy(false);
+      updateHintControls();
+    }
+    return;
+  }
   addMessage("you", "You", q);
   $("askInput").value = "";
   setBusy(true);
@@ -736,6 +826,13 @@ async function askTeammate(question, overrideLang = null) {
   }
 }
 
+$("checkinBtn")?.addEventListener("click", triggerCheckin);
+$("cancelCheckin")?.addEventListener("click", () => setCheckinMode(null));
+$("noTimer")?.addEventListener("change", syncTimerHudLabel);
+$("toggleTimerHud")?.addEventListener("click", () => {
+  if ($("noTimer")) $("noTimer").checked = !$("noTimer").checked;
+  syncTimerHudLabel();
+});
 $("askForm").onsubmit = e => { e.preventDefault(); askTeammate($("askInput").value); };
 document.querySelectorAll("[data-q]").forEach(btn => {
   btn.onclick = () => askTeammate(btn.dataset.q);

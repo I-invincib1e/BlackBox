@@ -56,6 +56,10 @@
             <input type="checkbox" id="interviewMode" style="margin:0">
             <span><strong>Interview Mode</strong> · Follow-up rollout defense</span>
           </label>
+          <label class="mode-switch">
+            <input type="checkbox" id="noTimer" style="margin:0">
+            <span><strong>Disable Time Pressure</strong> · Pause SLA decay</span>
+          </label>
         </div>
       </div>
 
@@ -159,6 +163,7 @@
           <span id="errLabel" style="color:var(--red)">ERR 62%</span>
         </div>
         <span>SLA <strong id="clock">00:00</strong></span>
+        <button type="button" id="toggleTimerHud" style="padding:3px 8px;font-size:0.7rem" title="Pause or resume SLA time pressure">Pause Timer</button>
         <span>SCORE <strong id="score">0</strong></span>
         <span id="interviewBadge" class="sys-tag warn" hidden>Interview</span>
         <button type="button" id="backLabHud" style="padding:4px 9px;font-size:0.72rem">Exit</button>
@@ -266,6 +271,11 @@
             <button type="button" class="chip" data-q="When did the last deploy go out?">Recent deploy?</button>
             <button type="button" class="chip" data-q="What is CPU and memory doing?">CPU / Mem?</button>
             <button type="button" class="chip" data-q="Which endpoint or query is failing?">Failing route?</button>
+            <button type="button" id="checkinBtn" class="chip">Lead Check-in</button>
+          </div>
+          <div id="checkinBanner" class="feedback-banner warn" hidden style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <span id="checkinBannerText">Replying to Lead Check-in (spoken or typed)</span>
+            <button type="button" id="cancelCheckin" style="padding:3px 8px;min-height:28px;font-size:0.72rem">Cancel</button>
           </div>
           <form id="askForm" class="ask-form">
             <input id="askInput" type="text" placeholder="Ask teammate..." maxlength="300">

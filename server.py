@@ -44,6 +44,7 @@ SARVAM_ROUTES = frozenset(
         "/exec",
         "/hint",
         "/ask",
+        "/checkin",
         "/translate",
         "/fix",
         "/interview",
@@ -430,6 +431,61 @@ class Handler(BaseHTTPRequestHandler):
                     voice(answer_text, reply_lang, speaker=speaker, rephrase=False)
                     | {"lang": reply_lang, "state": state}
                 )
+            if path == "/checkin":
+                level = _level_field(d)
+                session_id = _session_field(d)
+                s = game.get_scenario(level)
+                state = game.get_session_state(level, session_id=session_id)
+                phase = d.get("phase")
+                lang = _lang_field(d, required=False)
+                speaker = _speaker_field(d)
+                topic = d.get("topic")
+                if phase == "ask":
+                    chosen_topic, fallback_q = game.offline_checkin_question(level, topic_key=topic, session_id=session_id)
+                    if not sarvam.has_key():
+                        return self.send(
+                            {"text": fallback_q, "audio": None, "mode": "text", "topic": chosen_topic, "lang": lang, "state": state}
+                        )
+                    try:
+                        q_text = sarvam.checkin_question(s, state, game.CHECKIN_PROMPT_MAP[chosen_topic], LANGS[lang])
+                    except Exception as err:
+                        print("Sarvam checkin question error:", sarvam.sanitize_error(err))
+                        q_text = fallback_q
+                    return self.send(
+                        voice(q_text, lang, speaker=speaker, rephrase=False)
+                        | {"topic": chosen_topic, "lang": lang, "state": state}
+                    )
+                if phase == "answer":
+                    question = str(d.get("question", "")).strip()[:MAX_TEXT_CHARS]
+                    answer = d.get("answer", "")
+                    if not isinstance(answer, str) or not answer.strip():
+                        raise ValueError("Answer cannot be empty")
+                    answer = answer.strip()[:MAX_TEXT_CHARS]
+                    topic_key = topic if topic in game.CHECKIN_PROMPT_MAP else ""
+                    eval_lang = lang
+                    if d.get("auto_lang") and sarvam.has_key():
+                        try:
+                            lid = sarvam.identify_language(answer)
+                            if lid.get("language_code") in LANGS:
+                                eval_lang = lid["language_code"]
+                        except Exception as lid_err:
+                            print("Sarvam LID warning:", sarvam.sanitize_error(lid_err))
+                    evaluator_fn = (
+                        (lambda scen, st, q_txt, ans_txt: sarvam.evaluate_checkin(scen, st, q_txt, ans_txt, LANGS[eval_lang]))
+                        if sarvam.has_key()
+                        else None
+                    )
+                    res = game.evaluate_checkin_defense(
+                        level,
+                        question,
+                        answer,
+                        evaluator=evaluator_fn,
+                        topic_key=topic_key,
+                        session_id=session_id,
+                    )
+                    res["lang"] = eval_lang
+                    return self.send(res)
+                raise ValueError(f"Unsupported checkin phase: {phase!r}")
             if path == "/translate":
                 if not sarvam.has_key():
                     return self.send({"error": "Translation requires SARVAM_API_KEY."}, status=503)

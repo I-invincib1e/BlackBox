@@ -74,6 +74,16 @@ BASE_KEYTERMS = (
     "backoff",
 )
 
+CHECKIN_TOPICS = (
+    ("affected", "Who is affected?"),
+    ("confirmed", "What have you confirmed?"),
+    ("uncertain", "What remains uncertain?"),
+    ("next_action", "What is your next action?"),
+    ("escalate", "Should we escalate?"),
+    ("verify", "How will you verify recovery?"),
+)
+CHECKIN_PROMPT_MAP = dict(CHECKIN_TOPICS)
+
 
 def _db_path():
     raw = os.environ.get("BLACKBOX_DB", "").strip()
@@ -722,6 +732,118 @@ def offline_interview_grade(level, defense):
         "rubric": None,
         "self_check": defense_check_text(s),
         "feedback": feedback,
+    }
+
+
+def _pick_checkin_topic(state, topic_key=None):
+    if topic_key in CHECKIN_PROMPT_MAP:
+        return topic_key
+    if state.get("solved"):
+        return "verify"
+    if int(state.get("wrong_count", 0)) > 0 or int(state.get("health", 100)) <= 25:
+        return "escalate"
+    if state.get("extra_logs"):
+        return "next_action"
+    return "confirmed"
+
+
+def offline_checkin_question(level, topic_key=None, session_id=None):
+    """Generate a state-grounded teammate check-in question without leaking root cause."""
+    s = get_scenario(level)
+    state = get_session_state(level, session_id=session_id)
+    chosen = _pick_checkin_topic(state, topic_key)
+    svc = s.get("service", "prod-api")
+    sev = s.get("severity", "SEV-1")
+    h = state.get("health", 48)
+    err = state.get("error_rate", 62)
+    prompts = {
+        "affected": f"{svc} is {sev} at {h}% health and {err}% error rate. Who is affected right now based on telemetry?",
+        "confirmed": f"On {svc} ({sev}, error rate {err}%), what have you confirmed so far from the logs or metrics?",
+        "uncertain": f"{svc} health is {h}% with {err}% errors. What key facts remain uncertain before we deploy?",
+        "next_action": f"Metrics show {state.get('metrics', '')}. What is your next action on {svc} and why?",
+        "escalate": f"{svc} dropped to {h}% health ({err}% errors, {state.get('wrong_count', 0)} failed deploys). Should we escalate now?",
+        "verify": f"{svc} metrics currently show {state.get('metrics', '')}. How will you verify recovery safely?",
+    }
+    return chosen, prompts[chosen]
+
+
+def _checkin_self_check(scenario, state, topic_key):
+    svc = scenario.get("service", "prod-api")
+    h = state.get("health", 48)
+    err = state.get("error_rate", 62)
+    return (
+        f"Self-check ({CHECKIN_PROMPT_MAP.get(topic_key, 'Check-in')}): cite observed {svc} metrics "
+        f"(health {h}%, err {err}%), state what is verified vs unverified, and specify a safe next step or escalation/verification signal."
+    )
+
+
+def evaluate_checkin_defense(level, question, answer, evaluator=None, topic_key="", session_id=None):
+    """Grade incident communication against authoritative state, or return ungraded self-check."""
+    s = get_scenario(level)
+    state = get_session_state(level, session_id=session_id)
+    cleaned = (answer or "").strip()
+    if not cleaned:
+        return {
+            "status": "rejected",
+            "ungraded": False,
+            "passed": False,
+            "rubric": None,
+            "feedback": "Provide a concise spoken or typed status update first.",
+            "state": state,
+        }
+    words = _tokenize_words(cleaned)
+    lowered = cleaned.lower()
+    if _DISMISSIVE_RE.search(lowered) or len(words) < 3:
+        msg = "Base your update on observed telemetry, open uncertainties, and safe next steps."
+        if evaluator is not None:
+            return {
+                "status": "rejected",
+                "ungraded": False,
+                "passed": False,
+                "rubric": {
+                    "evidence_used": 1,
+                    "technical_accuracy": 1,
+                    "handling_uncertainty": 1,
+                    "decision_safety": 2,
+                    "communication_clarity": 2,
+                },
+                "feedback": msg,
+                "state": state,
+            }
+        return {
+            "status": "rejected",
+            "ungraded": False,
+            "passed": False,
+            "rubric": None,
+            "self_check": _checkin_self_check(s, state, topic_key),
+            "feedback": msg,
+            "state": state,
+        }
+
+    if evaluator is not None:
+        try:
+            res = evaluator(s, state, question, cleaned)
+            rubric = res.get("rubric") or {}
+            passed = bool(res.get("passed"))
+            return {
+                "status": "passed" if passed else "needs_work",
+                "ungraded": False,
+                "passed": passed,
+                "rubric": rubric,
+                "feedback": str(res.get("feedback", "")).strip(),
+                "state": state,
+            }
+        except Exception as err:
+            print("Check-in evaluator unavailable, returning ungraded:", err)
+
+    return {
+        "status": "ungraded",
+        "ungraded": True,
+        "passed": False,
+        "rubric": None,
+        "self_check": _checkin_self_check(s, state, topic_key),
+        "feedback": "AI communication evaluator unavailable — marked ungraded. Compare your update against the self-check criteria.",
+        "state": state,
     }
 
 
