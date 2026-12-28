@@ -38,15 +38,15 @@ _TRUSTED_PROXY_NETS = (
 )
 
 _DISMISSIVE_RE = re.compile(
-    r"\b(?:pool|db|database|connection|connections|query|orders|cache|redis|key|keys|"
-    r"retry|retries|gateway|buffer|memory|heap|ram|service|system|it|everything)\s+"
+    r"\b(?:pool|db|database|connection|connections|query|orders|orders\.email|email|cache|redis|key|keys|"
+    r"retry|retries|loop|gateway|buffer|memory|heap|ram|service|system|index|it|everything)\s+"
     r"(?:is|are|looks?|seems?|appears?)\s+"
-    r"(?:fine|ok|okay|good|healthy|normal|stable|working|clean)\b"
-    r"|\b(?:is|are|was|were|looks?|seems?|appears?)\s+never\s+"
-    r"(?:exhausted|full|leaking|slow|broken|down|failing|hit|saturated|blocked|leaked)\b"
+    r"(?:fine|ok|okay|good|healthy|normal|stable|working|clean|true|false)\b"
+    r"|\b(?:is|are|was|were|looks?|seems?|appears?|will\s+never|can\s+never)\s+never\s+"
+    r"(?:exhausted|full|leaking|slow|broken|down|failing|hit|saturated|blocked|leaked|looping|retrying|missing)\b"
     r"|\bnothing\s+(?:is\s+)?(?:wrong|broken|leaking)\b"
-    r"|\bno\s+(?:bug|issue|problem|leak|errors?)\b"
-    r"|^\s*[\w_-]+\s+(?:never|ok|fine|good)\s*\.?\s*$"
+    r"|\bno\s+(?:bug|issue|problem|leak|errors?|loop|timeout)\b"
+    r"|^\s*(?:[\w_.-]+\s+){1,3}(?:no|not|none|never|ok|okay|fine|good|true|false|yes)\s*\.?\s*$"
 )
 
 _REFUSAL_DEFENSE_RE = re.compile(
@@ -591,17 +591,26 @@ def defense_check_text(scenario):
     return f"Roll out '{fix_label}' via a small canary, watch {svc} error rate/latency metrics, and auto-rollback on regression."
 
 
+def _tokenize_words(text):
+    """Split text into non-empty Unicode words while preserving Indic combining marks."""
+    return [
+        tok
+        for tok in re.findall(r"[^\s.,!?;:\"'`()\[\]{}।|/\-]+", (text or "").strip())
+        if any(ch.isalnum() for ch in tok)
+    ]
+
+
 def validate_explanation_syntax(reason):
     """Reject empty, stub, or negated denial explanations before or without an LLM."""
     cleaned = (reason or "").strip()
     lowered = cleaned.lower()
     if not lowered:
         return False, "Explain what caused the failure before applying the fix."
-    words = re.findall(r"[\w]+", lowered)
-    if len(words) < 3:
-        return False, "Provide a full root-cause explanation rather than a short fragment."
+    words = _tokenize_words(lowered)
     if _DISMISSIVE_RE.search(lowered):
         return False, "Explain the underlying failure mechanism instead of denying or dismissing the outage."
+    if len(words) < 3:
+        return False, "Provide a full root-cause explanation rather than a short fragment."
     return True, ""
 
 
@@ -613,7 +622,7 @@ def validate_defense_syntax(defense):
         return False, "Speak or type your rollout and rollback defense first."
     if _REFUSAL_DEFENSE_RE.search(lowered):
         return False, "Production changes require active monitoring and a concrete rollback signal."
-    if len(re.findall(r"[\w]+", lowered)) < 3:
+    if len(_tokenize_words(lowered)) < 3:
         return False, "Explain how you will monitor and roll back the deployment."
     return True, ""
 
@@ -632,7 +641,7 @@ def explain_fallback(level, reason):
             return True, ""
         return False, "Identify both the affected component and why it fails under this load."
 
-    words = re.findall(r"[\w]+", lowered)
+    words = _tokenize_words(lowered)
     hits = [kw for kw in s["keywords"] if _token_matches(lowered, kw)]
     needed = min(2, len(s["keywords"]))
     if len(words) >= 3 and len(set(hits)) >= needed:

@@ -30,8 +30,20 @@ let isGuidedRun = false, inDefensePhase = false;
 let selectedFix = 0, seen = new Set(), history = [], shellLog = [], rubrics = [];
 let currentKind = "", currentText = "", translatedText = "", showingTranslation = false, currentCallText = "";
 let serviceHealth = 48, errorRate = 62, currentTitle = "";
-let timelineEvents = [], decisionLog = [], interviewFeedbacks = [], pendingScenario = null;
+let timelineEvents = [], decisionLog = [], reasoningEntries = [], interviewFeedbacks = [], pendingScenario = null;
 let busy = false, shiftStart = 0, clockTimer = null, slaTicks = 0, debriefAudio = null;
+
+function resetRunMetrics({ custom = false, guided = false, topic = "" } = {}) {
+  sessionId = createSessionId();
+  isCustomRun = custom;
+  isGuidedRun = guided;
+  customTopic = topic;
+  if (!guided) guide.stop();
+  level = 0; wrong = 0; totalHints = 0; score = 0;
+  gradedCount = 0; ungradedCount = 0; ungradedInterviewCount = 0;
+  rubrics = []; timelineEvents = []; decisionLog = []; reasoningEntries = []; interviewFeedbacks = [];
+  setResult("");
+}
 
 function elapsedSec() {
   return shiftStart ? Math.max(0, Math.floor((Date.now() - shiftStart) / 1000)) : 0;
@@ -335,14 +347,7 @@ async function launchCustom(topic) {
   setBusy(true);
   $("genBtn").textContent = "Generating...";
   setGlobalErr("");
-  sessionId = createSessionId();
-  isCustomRun = true;
-  isGuidedRun = false;
-  guide.stop();
-  customTopic = clean;
-  wrong = 0; totalHints = 0; score = 0; gradedCount = 0; ungradedCount = 0; ungradedInterviewCount = 0;
-  rubrics = []; timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
-  setResult("");
+  resetRunMetrics({ custom: true, topic: clean });
   try {
     const s = await post("/generate", {
       topic: clean,
@@ -428,6 +433,30 @@ async function showDebrief() {
   $("finalScore").textContent = String(score);
   $("finalTime").textContent = fmtTime(elapsed);
   $("finalRatio").textContent = `${totalHints} / ${wrong}`;
+
+  const verifiedReasoning = reasoningEntries.filter(e => e.status === "verified");
+  const ungradedReasoning = reasoningEntries.filter(e => e.status === "ungraded");
+  let reasoningVerdict = "Not Assessed";
+  if (verifiedReasoning.length && !ungradedReasoning.length) {
+    reasoningVerdict = "AI Verified";
+  } else if (verifiedReasoning.length && ungradedReasoning.length) {
+    reasoningVerdict = "Mixed";
+  } else if (ungradedReasoning.length) {
+    reasoningVerdict = "Ungraded";
+  }
+  $("reasoningVerdict").textContent = reasoningVerdict;
+  $("reasoningCount").textContent = `${verifiedReasoning.length}/${totalCount}`;
+  if (verifiedReasoning.length) {
+    const latest = verifiedReasoning[verifiedReasoning.length - 1];
+    $("reasoningNote").textContent = latest.note || "Causal mechanism verified by Sarvam AI judge.";
+  } else if (ungradedReasoning.length) {
+    const latest = ungradedReasoning[ungradedReasoning.length - 1];
+    $("reasoningNote").textContent = latest.note
+      ? `Ungraded self-check: ${latest.note}`
+      : "Completed offline in ungraded self-assessment mode (no pass or bonus awarded).";
+  } else {
+    $("reasoningNote").textContent = "No root-cause explanations submitted.";
+  }
 
   if (avgRubric) {
     $("readinessEmpty").hidden = true;
@@ -515,22 +544,13 @@ async function showDebrief() {
 }
 
 $("start").onclick = () => {
-  sessionId = createSessionId();
-  isCustomRun = false; isGuidedRun = false; customTopic = "";
-  guide.stop();
-  level = 0; wrong = 0; totalHints = 0; score = 0; gradedCount = 0; ungradedCount = 0; ungradedInterviewCount = 0;
-  rubrics = []; timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
-  setResult("");
+  resetRunMetrics();
   loadBuiltIn(0, true);
 };
 
 $("startGuided").onclick = () => {
-  sessionId = createSessionId();
-  isCustomRun = false; isGuidedRun = true; customTopic = "";
+  resetRunMetrics({ guided: true });
   $("interviewMode").checked = true;
-  level = 0; wrong = 0; totalHints = 0; score = 0; gradedCount = 0; ungradedCount = 0; ungradedInterviewCount = 0;
-  rubrics = []; timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
-  setResult("");
   guide.start();
   loadBuiltIn(0, true);
 };
@@ -559,14 +579,7 @@ async function launchPostmortemPdf(file) {
   setBusy(true);
   $("pdfDrillBtn").textContent = "Parsing PDF (Sarvam Doc AI)...";
   setGlobalErr("");
-  sessionId = createSessionId();
-  isCustomRun = true;
-  isGuidedRun = false;
-  guide.stop();
-  customTopic = file.name.replace(/\.pdf$/i, "").slice(0, 60) || "Postmortem PDF";
-  wrong = 0; totalHints = 0; score = 0; gradedCount = 0; ungradedCount = 0; ungradedInterviewCount = 0;
-  rubrics = []; timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
-  setResult("");
+  resetRunMetrics({ custom: true, topic: file.name.replace(/\.pdf$/i, "").slice(0, 60) || "Postmortem PDF" });
   try {
     const qs = new URLSearchParams({
       seniority: $("seniority").value,
@@ -785,6 +798,7 @@ $("apply").onclick = async () => {
       ungradedCount++;
       logTimeline(`Right fix (ungraded): ${currentTitle}`);
       decisionLog.push({ ok: true, text: `${chosenLabel} — Ungraded (0 pts)` });
+      reasoningEntries.push({ status: "ungraded", title: currentTitle, note: r.self_check || "" });
       const skillId = isCustomRun ? `custom_${customTopic.toLowerCase().replace(/[^a-z0-9]+/g, "_")}` : (SCENARIO_IDS[level] || String(level));
       const skillLabel = isCustomRun ? customTopic : (CORE_SKILLS[level]?.label || currentTitle);
       await recordMastery(skillId, skillLabel, false, 0, false);
@@ -851,6 +865,7 @@ $("apply").onclick = async () => {
     $("beacon").className = "state-dot recovered";
     logTimeline(`Mitigated ${currentTitle}`);
     decisionLog.push({ ok: true, text: `${chosenLabel} — ${$("reason").value.trim()}` });
+    reasoningEntries.push({ status: "verified", title: currentTitle, note: r.feedback || "" });
     const gained = Math.max(250, 1000 - hints * 150 - incidentWrong * 75);
     score += gained;
     updateHud();
@@ -955,10 +970,11 @@ $("copyReport").onclick = async () => {
   const lines = [
     "BlackBox // Engineering Postmortem Report",
     `Mode: ${avg ? "Mock Interview" : (isCustomRun ? `Custom (${customTopic})` : "5-Incident Shift")}`,
-    `Grade: ${$("finalGrade").textContent} | Score: ${score} | Time: ${$("finalTime").textContent}`,
-    `Hints: ${totalHints} | Fails: ${wrong}`,
+    `Incident Resolution: ${$("finalGrade").textContent} | Score: ${score} | Time: ${$("finalTime").textContent} | Hints/Fails: ${$("finalRatio").textContent}`,
+    `Technical Reasoning: ${$("reasoningVerdict").textContent} (${$("reasoningCount").textContent}) — ${$("reasoningNote").textContent}`,
   ];
-  if (avg) lines.push(`Readiness: ${avg.verdict} (Diagnosis ${avg.diagnosis}/5, Safety ${avg.production_safety}/5, Comm ${avg.communication}/5)`);
+  if (avg) lines.push(`Interview Performance: ${avg.verdict} (Diagnosis ${avg.diagnosis}/5, Safety ${avg.production_safety}/5, Comm ${avg.communication}/5)`);
+  else lines.push(`Interview Performance: ${ungradedInterviewCount > 0 ? "Ungraded" : "Not Assessed"}`);
   lines.push(`Summary: ${$("debriefText").textContent}`);
   try {
     await navigator.clipboard.writeText(lines.join("\n"));
@@ -970,12 +986,7 @@ $("copyReport").onclick = async () => {
 };
 
 $("restart").onclick = () => {
-  sessionId = createSessionId();
-  isCustomRun = false; isGuidedRun = false; customTopic = "";
-  guide.stop();
-  level = 0; wrong = 0; totalHints = 0; score = 0; gradedCount = 0; ungradedCount = 0; ungradedInterviewCount = 0;
-  rubrics = []; timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
-  setResult("");
+  resetRunMetrics();
   loadBuiltIn(0, true);
 };
 

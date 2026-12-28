@@ -291,20 +291,32 @@
       <div class="split-eval">
         <div id="incidentGradeCard" class="eval-card">
           <div class="eval-head">
-            <span>1. Incident Response Grade</span>
-            <small>Triage, root cause &amp; mitigation</small>
+            <span>1. Incident Resolution</span>
+            <small>Fix accuracy, speed &amp; mitigation</small>
           </div>
           <div class="report-metrics">
-            <div class="metric-box"><span>Incident Grade</span><strong id="finalGrade">S</strong></div>
-            <div class="metric-box"><span>Incident Score</span><strong id="finalScore">0</strong></div>
+            <div class="metric-box"><span>Resolution Grade</span><strong id="finalGrade">S</strong></div>
+            <div class="metric-box"><span>Resolution Score</span><strong id="finalScore">0</strong></div>
             <div class="metric-box"><span>Resolution Time</span><strong id="finalTime">00:00</strong></div>
             <div class="metric-box"><span>Hints / Fails</span><strong id="finalRatio">0 / 0</strong></div>
           </div>
         </div>
 
+        <div id="reasoningCard" class="eval-card">
+          <div class="eval-head">
+            <span>2. Technical Reasoning</span>
+            <small>Causal explanation &amp; self-check</small>
+          </div>
+          <div class="report-metrics">
+            <div class="metric-box"><span>Reasoning Verdict</span><strong id="reasoningVerdict">Verified</strong></div>
+            <div class="metric-box"><span>Verified Causes</span><strong id="reasoningCount">0/0</strong></div>
+          </div>
+          <div id="reasoningNote" class="eval-empty" style="padding:10px 0 0"></div>
+        </div>
+
         <div id="readinessCard" class="eval-card eval-card-interview">
           <div class="eval-head">
-            <span>2. Interview Readiness</span>
+            <span>3. Interview Performance</span>
             <small>Canary rollout, monitoring &amp; rollback defence</small>
           </div>
           <div id="readinessEmpty" class="eval-empty">

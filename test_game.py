@@ -156,12 +156,19 @@ class GameTest(unittest.TestCase):
         permissive_judge = lambda s, f, r: {"explained": True, "feedback": "mock ok"}
         permissive_grader = lambda s, f, d: {"passed": True, "bonus": 250, "rubric": {"diagnosis": 5, "production_safety": 5, "communication": 5}, "feedback": "mock ok"}
 
-        for bad_reason in ("The pool is never exhausted", "db never", "The pool is fine.", "No leak here"):
-            self.assertFalse(game.explain_fallback(0, bad_reason)[0], f"Fallback helper must reject: {bad_reason!r}")
-            off = game.check(0, 1, bad_reason)
+        for lvl, bad_reason in (
+            (0, "The pool is never exhausted"),
+            (0, "db never"),
+            (1, "email no"),
+            (3, "loop true"),
+            (0, "The pool is fine."),
+            (0, "No leak here"),
+        ):
+            self.assertFalse(game.explain_fallback(lvl, bad_reason)[0], f"Fallback helper must reject: {bad_reason!r}")
+            off = game.check(lvl, game.SCENARIOS[lvl]["answer"], bad_reason)
             self.assertFalse(off["solved"], f"Offline check must not pass: {bad_reason!r}")
             self.assertEqual(off["bonus"], 0)
-            on = game.check(0, 1, bad_reason, judge=permissive_judge)
+            on = game.check(lvl, game.SCENARIOS[lvl]["answer"], bad_reason, judge=permissive_judge)
             self.assertFalse(on["solved"], f"Preflight must block before LLM: {bad_reason!r}")
 
         bad_defense = "I will never monitor anything or rollback"
@@ -172,6 +179,37 @@ class GameTest(unittest.TestCase):
         on_def = game.check_interview_defense(0, 1, bad_defense, grader=permissive_grader)
         self.assertFalse(on_def["passed"])
         self.assertEqual(on_def["bonus"], 0)
+
+    def test_multilingual_hindi_marathi_codemixed_explanations(self):
+        samples = [
+            ("Hindi", "खाली कार्ट होने पर फंक्शन पहले रिटर्न कर देता है और कनेक्शन पूल में वापस नहीं जाता।"),
+            ("Marathi", "रिकाम्या कार्टमध्ये फंक्शन लवकर परत येतो आणि डेटाबेस कनेक्शन परत पूलमध्ये सोडले जात नाही."),
+            ("Hinglish codemix", "empty cart pe early return ho jata hai so pool.put skip hota hai aur pool leak kar raha hai"),
+        ]
+        for label, explanation in samples:
+            ok_syntax, msg = game.validate_explanation_syntax(explanation)
+            self.assertTrue(ok_syntax, f"{label} should pass syntax preflight: {msg}")
+
+            # Offline practice remains available in ungraded mode (no pass, no bonus, clear self-check).
+            off = game.check(0, 1, explanation)
+            self.assertTrue(off["right"])
+            self.assertEqual(off["status"], "ungraded")
+            self.assertFalse(off["solved"])
+            self.assertEqual(off["bonus"], 0)
+            self.assertTrue(off["self_check"])
+            self.assertNotIn("short fragment", off["feedback"].lower())
+
+            # With Sarvam judge accepting valid Indic/code-mixed reasoning, pass succeeds.
+            with mock.patch.dict(os.environ, {"SARVAM_API_KEY": "test-key"}):
+                with mock.patch("sarvam._chat", return_value='{"explained": true, "feedback": "Accurate causal explanation."}'):
+                    res = game.check(
+                        0,
+                        1,
+                        explanation,
+                        judge=lambda s, f, r: sarvam.judge(s, f, r, label),
+                    )
+            self.assertTrue(res["solved"], f"Valid {label} explanation should solve with LLM judge")
+            self.assertEqual(res["judge"], "llm")
 
     def test_fix_options_shuffled_and_mapped_per_session(self):
         orders = set()
@@ -480,8 +518,9 @@ class ServerTest(unittest.TestCase):
         self.assertIn(b"/static/styles.css", html)
         self.assertIn(b"/static/app.js", html)
         self.assertIn(b"startGuided", html)
-        self.assertIn(b"Incident Response Grade", html)
-        self.assertIn(b"Interview Readiness", html)
+        self.assertIn(b"1. Incident Resolution", html)
+        self.assertIn(b"2. Technical Reasoning", html)
+        self.assertIn(b"3. Interview Performance", html)
 
         status, css = self._request("/static/styles.css")
         self.assertEqual(status, 200)
