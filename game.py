@@ -1,6 +1,7 @@
 """Game rules, authoritative incident state, and stdlib SQLite persistence."""
-from collections import OrderedDict
+from collections import OrderedDict, deque
 import contextlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,20 @@ DEFAULT_ERROR_RATE = 62
 DEFAULT_SESSION_ID = "default"
 DEFAULT_DB_PATH = Path(__file__).with_name("blackbox.db")
 _DB_LOCK = threading.Lock()
+_RATE_LOCK = threading.Lock()
+_IP_WINDOWS = {}
 _RNG = random.SystemRandom()
+_TRUSTED_PROXY_NETS = (
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+)
 
 _DISMISSIVE_RE = re.compile(
     r"\b(?:pool|db|database|connection|connections|query|orders|cache|redis|key|keys|"
@@ -118,6 +132,12 @@ def _connect():
                 clean INTEGER NOT NULL,
                 best INTEGER NOT NULL,
                 PRIMARY KEY (client_id, category)
+            );
+            CREATE TABLE IF NOT EXISTS daily_usage (
+                day TEXT NOT NULL,
+                scope TEXT NOT NULL,
+                count INTEGER NOT NULL,
+                PRIMARY KEY (day, scope)
             );
             """
         )
@@ -1041,3 +1061,121 @@ def clear_history(client_id=None):
             conn.execute("DELETE FROM runs WHERE client_id = ?", (cid,))
             conn.execute("DELETE FROM mastery WHERE client_id = ?", (cid,))
     return {"runs": [], "mastery": {}}
+
+
+def _parse_ip_token(raw):
+    text = str(raw or "").strip().strip('"').strip("'")
+    if not text:
+        return None
+    if text.startswith("[") and "]" in text:
+        text = text[1 : text.index("]")]
+    elif text.count(":") == 1 and "." in text:
+        text = text.split(":", 1)[0]
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        return None
+
+
+def _is_trusted_proxy_peer(peer_ip):
+    parsed = _parse_ip_token(peer_ip)
+    if not parsed:
+        return False
+    ip_obj = ipaddress.ip_address(parsed)
+    return any(ip_obj in net for net in _TRUSTED_PROXY_NETS if net.version == ip_obj.version)
+
+
+def extract_client_ip(headers, peer_ip):
+    """Resolve real client IP safely behind hosting proxies without trusting client-spoofed left hops."""
+    peer = _parse_ip_token(peer_ip) or str(peer_ip or "0.0.0.0")
+    trust_mode = os.environ.get("BLACKBOX_TRUST_PROXY", "auto").strip().lower()
+    if trust_mode in ("0", "false", "no", "off"):
+        return peer
+    if trust_mode not in ("1", "true", "yes", "on") and not _is_trusted_proxy_peer(peer):
+        return peer
+
+    try:
+        hops = max(1, int(os.environ.get("BLACKBOX_PROXY_HOPS", "1")))
+    except ValueError:
+        hops = 1
+
+    xff = headers.get("X-Forwarded-For", "") if headers else ""
+    if xff:
+        ips = [ip for part in xff.split(",") if (ip := _parse_ip_token(part))]
+        if ips:
+            return ips[-hops] if len(ips) >= hops else ips[0]
+
+    for hdr in ("X-Real-IP", "CF-Connecting-IP", "Fly-Client-IP"):
+        val = _parse_ip_token(headers.get(hdr, "") if headers else "")
+        if val:
+            return val
+    return peer
+
+
+def _env_int(name, default):
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return default
+
+
+def check_rate_limit(client_ip, cost=1, now=None):
+    """Enforce per-IP sliding window + daily cap and persisted global daily cap."""
+    ts = float(now if now is not None else time.time())
+    ip_rpm = _env_int("BLACKBOX_IP_RPM", 40)
+    ip_daily = _env_int("BLACKBOX_IP_DAILY", 250)
+    global_daily = _env_int("BLACKBOX_GLOBAL_DAILY", 2000)
+
+    day = time.strftime("%Y-%m-%d", time.gmtime(ts))
+    retry_midnight = max(1, 86400 - (int(ts) % 86400))
+    ip_scope = f"ip:{client_ip}"
+    win_key = (str(_db_path()), client_ip)
+
+    with _RATE_LOCK:
+        dq = _IP_WINDOWS.setdefault(win_key, deque())
+        cutoff = ts - 60.0
+        while dq and dq[0] <= cutoff:
+            dq.popleft()
+
+        with _DB_LOCK:
+            with _connect() as conn:
+                g_row = conn.execute(
+                    "SELECT count FROM daily_usage WHERE day = ? AND scope = '__global__'",
+                    (day,),
+                ).fetchone()
+                ip_row = conn.execute(
+                    "SELECT count FROM daily_usage WHERE day = ? AND scope = ?",
+                    (day, ip_scope),
+                ).fetchone()
+                g_used = int(g_row["count"]) if g_row else 0
+                ip_used = int(ip_row["count"]) if ip_row else 0
+
+                if g_used + cost > global_daily:
+                    return False, "Daily service AI capacity reached. Please retry after UTC midnight or switch to offline mode.", retry_midnight
+                if ip_used + cost > ip_daily:
+                    return False, "Daily per-IP request limit reached. Please retry tomorrow (UTC).", retry_midnight
+                if ip_rpm <= 0:
+                    return False, "Rate limit exceeded for your IP.", 60
+                if len(dq) >= ip_rpm:
+                    retry_after = max(1, int(60.0 - (ts - dq[0])) + 1)
+                    return False, f"Rate limit exceeded for your IP. Retry in {retry_after}s.", retry_after
+
+                conn.execute(
+                    """
+                    INSERT INTO daily_usage (day, scope, count) VALUES (?, '__global__', ?)
+                    ON CONFLICT(day, scope) DO UPDATE SET count = count + excluded.count
+                    """,
+                    (day, cost),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO daily_usage (day, scope, count) VALUES (?, ?, ?)
+                    ON CONFLICT(day, scope) DO UPDATE SET count = count + excluded.count
+                    """,
+                    (day, ip_scope, cost),
+                )
+                dq.append(ts)
+    return True, "", 0

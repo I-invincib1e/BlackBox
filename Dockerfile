@@ -5,10 +5,17 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HOST=0.0.0.0 \
-    PORT=8000
+    PORT=8000 \
+    BLACKBOX_DB=/data/blackbox.db
 
 COPY game.py sarvam.py scenarios.json server.py ./
 COPY static ./static
+
+RUN adduser --disabled-password --gecos "" appuser \
+    && mkdir -p /data \
+    && chown -R appuser:appuser /data /app
+
+USER appuser
 
 EXPOSE 8000
 

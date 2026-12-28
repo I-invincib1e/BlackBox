@@ -33,6 +33,20 @@ LANGS = {
 }
 TRANSLATE_MODES = ("code-mixed", "modern-colloquial", "classic-colloquial", "formal")
 SENIORITIES = ("Junior", "Senior", "Staff")
+SARVAM_ROUTES = frozenset(
+    {
+        "/transcribe",
+        "/start",
+        "/generate",
+        "/exec",
+        "/hint",
+        "/ask",
+        "/translate",
+        "/fix",
+        "/interview",
+        "/debrief",
+    }
+)
 MAX_AUDIO_BYTES = 3_000_000
 MAX_TEXT_CHARS = 2_000
 
@@ -107,12 +121,15 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
-    def send(self, data, kind="application/json", status=200):
+    def send(self, data, kind="application/json", status=200, extra_headers=None):
         body = data if isinstance(data, bytes) else json.dumps(data).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -156,6 +173,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urlsplit(self.path)
         path = parsed.path
+        if path in SARVAM_ROUTES:
+            client_ip = game.extract_client_ip(self.headers, self.client_address[0])
+            allowed, msg, retry_after = game.check_rate_limit(client_ip)
+            if not allowed:
+                return self.send(
+                    {"error": msg, "retry_after": retry_after},
+                    status=429,
+                    extra_headers={"Retry-After": str(retry_after)},
+                )
         try:
             size = int(self.headers.get("Content-Length", 0))
         except ValueError:

@@ -383,9 +383,11 @@ class ServerTest(unittest.TestCase):
         cls.httpd.server_close()
         cls.thread.join(timeout=2)
 
-    def _request(self, path, payload=None, method=None):
+    def _request(self, path, payload=None, method=None, extra_headers=None):
         data = None if payload is None else json.dumps(payload).encode("utf-8")
         headers = {"Content-Type": "application/json"} if payload is not None else {}
+        if extra_headers:
+            headers.update(extra_headers)
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data, headers=headers, method=method)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
@@ -508,10 +510,19 @@ class ServerTest(unittest.TestCase):
 
     def test_sarvam_routes_with_mocked_client(self):
         with mock.patch.dict(os.environ, {"SARVAM_API_KEY": "test-key"}):
+            with mock.patch("sarvam.teammate", return_value="DB is slow right now!"):
+                with mock.patch("sarvam.speak", return_value="QUJD"):
+                    status, start_body = self._request(
+                        "/start",
+                        {"level": 1, "lang": "hi-IN", "session_id": "s_mock_1"},
+                    )
+            self.assertEqual(status, 200)
+            right_idx = json.loads(start_body)["fixes"].index("Create database index on orders.email")
+
             with mock.patch("sarvam.judge", return_value={"explained": True, "feedback": "Clear cause."}) as m_judge:
                 status, body = self._request(
                     "/fix",
-                    {"level": 1, "fix": 0, "reason": "orders.email has no index", "lang": "hi-IN"},
+                    {"level": 1, "fix": right_idx, "reason": "orders.email has no index", "lang": "hi-IN", "session_id": "s_mock_1"},
                 )
             self.assertEqual(status, 200)
             parsed = json.loads(body)
@@ -767,6 +778,97 @@ class ServerTest(unittest.TestCase):
         cleared = json.loads(cleared_body)
         self.assertEqual(cleared["runs"], [])
         self.assertEqual(cleared["mastery"], {})
+
+    def test_proxy_ip_extraction(self):
+        with mock.patch.dict(os.environ, {"BLACKBOX_TRUST_PROXY": "auto", "BLACKBOX_PROXY_HOPS": "1"}):
+            # Behind Render/AWS/internal proxy: pick rightmost XFF, ignore spoofed left IP
+            self.assertEqual(
+                game.extract_client_ip({"X-Forwarded-For": "1.2.3.4, 203.0.113.55"}, "100.64.0.9"),
+                "203.0.113.55",
+            )
+            self.assertEqual(
+                game.extract_client_ip({"X-Real-IP": "198.51.100.42:9123"}, "127.0.0.1"),
+                "198.51.100.42",
+            )
+            # Direct public peer cannot spoof X-Forwarded-For
+            self.assertEqual(
+                game.extract_client_ip({"X-Forwarded-For": "8.8.8.8"}, "198.51.100.99"),
+                "198.51.100.99",
+            )
+        with mock.patch.dict(os.environ, {"BLACKBOX_TRUST_PROXY": "auto", "BLACKBOX_PROXY_HOPS": "2"}):
+            self.assertEqual(
+                game.extract_client_ip({"X-Forwarded-For": "1.1.1.1, 203.0.113.8, 10.0.0.3"}, "10.0.0.1"),
+                "203.0.113.8",
+            )
+        with mock.patch.dict(os.environ, {"BLACKBOX_TRUST_PROXY": "0"}):
+            self.assertEqual(
+                game.extract_client_ip({"X-Forwarded-For": "203.0.113.8"}, "127.0.0.1"),
+                "127.0.0.1",
+            )
+
+    def test_rate_limits_and_global_daily_cap_on_all_sarvam_routes(self):
+        self.assertEqual(
+            server.SARVAM_ROUTES,
+            frozenset({"/transcribe", "/start", "/generate", "/exec", "/hint", "/ask", "/translate", "/fix", "/interview", "/debrief"}),
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            isolated_db = str(Path(tmp_dir) / "ratelimit.db")
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "BLACKBOX_DB": isolated_db,
+                    "BLACKBOX_IP_RPM": "2",
+                    "BLACKBOX_IP_DAILY": "3",
+                    "BLACKBOX_GLOBAL_DAILY": "4",
+                    "BLACKBOX_TRUST_PROXY": "1",
+                    "BLACKBOX_PROXY_HOPS": "1",
+                    "SARVAM_API_KEY": "",
+                },
+                clear=False,
+            ):
+                ip_a = {"X-Forwarded-For": "9.9.9.9, 203.0.113.10"}
+                ip_b = {"X-Forwarded-For": "203.0.113.11"}
+                ip_c = {"X-Forwarded-For": "203.0.113.12"}
+
+                # IP A uses 2 RPM budget across Sarvam routes
+                s1, _ = self._request("/start", {"level": 0, "lang": "en-IN", "session_id": "rl1"}, extra_headers=ip_a)
+                self.assertEqual(s1, 200)
+                s2, _ = self._request("/exec", {"level": 0, "command": "top", "session_id": "rl1"}, extra_headers=ip_a)
+                self.assertEqual(s2, 200)
+
+                # 3rd request from IP A (same spoof-resistant client IP) hits per-IP RPM 429 on EVERY Sarvam route
+                for route, payload in (
+                    ("/start", {"level": 0, "lang": "en-IN"}),
+                    ("/generate", {"topic": "Redis"}),
+                    ("/exec", {"level": 0, "command": "top"}),
+                    ("/hint", {"level": 0, "used": 0, "lang": "en-IN"}),
+                    ("/ask", {"level": 0, "question": "status?"}),
+                    ("/translate", {"text": "hi", "target": "hi-IN"}),
+                    ("/fix", {"level": 0, "fix": 0, "reason": "test"}),
+                    ("/interview", {"phase": "probe", "level": 0, "fix": 0}),
+                    ("/debrief", {"stats": {"solved": 1}}),
+                    ("/transcribe", None),
+                ):
+                    code, err_body = self._request(route, payload, method="POST", extra_headers=ip_a)
+                    self.assertEqual(code, 429, f"Expected 429 on {route}, got {code}")
+                    self.assertIn("Retry-After", err_body.decode("utf-8", errors="replace").lower().replace("retry_after", "Retry-After"))
+
+                # Different client IP behind proxy is unaffected until global daily cap (4)
+                s3, _ = self._request("/start", {"level": 0, "lang": "en-IN", "session_id": "rl2"}, extra_headers=ip_b)
+                self.assertEqual(s3, 200)
+                s4, _ = self._request("/hint", {"level": 0, "used": 0, "lang": "en-IN"}, extra_headers=ip_b)
+                self.assertEqual(s4, 200)
+
+                # Global daily cap (4) now blocks even brand-new IP C on Sarvam routes
+                s5, g_body = self._request("/start", {"level": 0, "lang": "en-IN"}, extra_headers=ip_c)
+                self.assertEqual(s5, 429)
+                self.assertIn("capacity", json.loads(g_body)["error"].lower())
+
+                # Non-Sarvam routes (/health, /evidence, /history) are never rate-limited
+                h_code, _ = self._request("/health")
+                self.assertEqual(h_code, 200)
+                ev_code, _ = self._request("/evidence", {"level": 0, "kind": "logs", "session_id": "rl2"}, extra_headers=ip_c)
+                self.assertEqual(ev_code, 200)
 
 
 if __name__ == "__main__":
