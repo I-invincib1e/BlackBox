@@ -1,0 +1,42 @@
+{
+  "vo_01_intro.wav": {
+    "duration_s": 9.22,
+    "frames_60fps": 553,
+    "text": "Outages hit teams harder than broken code. BlackBox is a voice-driven incident simulator powered by Sarvam AI across eleven Indian languages."
+  },
+  "vo_02_guided.wav": {
+    "duration_s": 5.8,
+    "frames_60fps": 348,
+    "text": "Click Guided First Incident to step into a safe Severity-One database outage before risking real production."
+  },
+  "vo_03_call.wav": {
+    "duration_s": 6.24,
+    "frames_60fps": 374,
+    "text": "Your teammate Ishita pages you live with customer symptoms. Hit Accept Call to lock into the engineering workspace."
+  },
+  "vo_04_telemetry.wav": {
+    "duration_s": 6.47,
+    "frames_60fps": 388,
+    "text": "Click Logs to verify checkout timeouts, then switch to Code to trace why empty carts skip releasing connections."
+  },
+  "vo_05_consequence.wav": {
+    "duration_s": 8.6,
+    "frames_60fps": 516,
+    "text": "Deploy the wrong band-aid \u2014 expanding the pool to one hundred \u2014 then run top in CLI Shell to watch Postgres saturate live at ninety-four percent CPU."
+  },
+  "vo_06_fix.wav": {
+    "duration_s": 7.277,
+    "frames_60fps": 437,
+    "text": "Switch back, pick try-finally, type your root cause, and deploy. Health turns green only after Sarvam verifies your reasoning."
+  },
+  "vo_07_checkin.wav": {
+    "duration_s": 7.342,
+    "frames_60fps": 441,
+    "text": "Open Lead Check-in to defend your canary verification metrics by voice or text, graded fairly on five communication criteria."
+  },
+  "vo_08_end.wav": {
+    "duration_s": 8.67,
+    "frames_60fps": 520,
+    "text": "Every run scores Resolution, Technical Reasoning, and Interview Readiness separately. Start your shift at blackbox-console-lake dot vercel dot app."
+  }
+}

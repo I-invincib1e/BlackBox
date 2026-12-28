@@ -4,5 +4,6 @@
 *.db-journal
 __pycache__/
 assets/
+demo-video/
 test_game.py
 .vercel

@@ -2,6 +2,7 @@
 .env
 .vercel
 assets/
+demo-video/
 *.db
 *.db-journal
 __pycache__/
