@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -138,6 +139,19 @@ def load_env(path=None):
 load_env()
 
 
+def sanitize_error(err, api_key=""):
+    """Strip secrets/API keys and clamp length before raising or logging provider errors."""
+    msg = str(err or "")
+    if api_key:
+        msg = msg.replace(api_key, "[redacted-key]")
+    env_key = os.environ.get("SARVAM_API_KEY", "").strip()
+    if env_key:
+        msg = msg.replace(env_key, "[redacted-key]")
+    msg = re.sub(r"sk_[A-Za-z0-9_-]{6,}", "[redacted-key]", msg)
+    msg = re.sub(r"\s+", " ", msg).strip()
+    return msg[:240]
+
+
 def has_key():
     return bool(os.environ.get("SARVAM_API_KEY", "").strip())
 
@@ -154,8 +168,15 @@ def _post(path, body, content_type, timeout=30, method="POST"):
         with urllib.request.urlopen(req, timeout=timeout) as res:
             return json.load(res)
     except urllib.error.HTTPError as err:
-        detail = err.read().decode("utf-8", errors="replace")
+        detail = sanitize_error(err.read().decode("utf-8", errors="replace"), api_key=api_key)
         raise RuntimeError(f"Sarvam {path} HTTP {err.code}: {detail}") from err
+    except (TimeoutError, socket.timeout) as err:
+        raise TimeoutError(f"Sarvam {path} timed out after {timeout}s") from err
+    except urllib.error.URLError as err:
+        reason = sanitize_error(err.reason, api_key=api_key)
+        raise RuntimeError(f"Sarvam {path} network error: {reason}") from err
+    except (json.JSONDecodeError, UnicodeDecodeError) as err:
+        raise RuntimeError(f"Sarvam {path} returned invalid JSON") from err
 
 
 def _get(path, timeout=30):

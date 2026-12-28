@@ -490,6 +490,7 @@ class ServerTest(unittest.TestCase):
 
     def setUp(self):
         game._IP_WINDOWS.clear()
+        game._GEN_WINDOWS.clear()
 
     @classmethod
     def tearDownClass(cls):
@@ -1103,6 +1104,100 @@ class ServerTest(unittest.TestCase):
                                 content_type=f"multipart/form-data; boundary={boundary}",
                             )
             self.assertEqual(st_mp, 200)
+
+    def test_record_run_input_validation_and_pruning(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            isolated_db = str(Path(tmp_dir) / "history_bounds.db")
+            with mock.patch.dict(os.environ, {"BLACKBOX_DB": isolated_db}, clear=False):
+                # Reject forged boolean/out-of-range/enum payloads with HTTP 400
+                for bad_payload in (
+                    {"client_id": "bad_cli", "score": True, "grade": "S"},
+                    {"client_id": "bad_cli", "score": 999999, "grade": "S"},
+                    {"client_id": "bad_cli", "score": 100, "grade": "S+"},
+                    {"client_id": "bad_cli", "score": 100, "mode": "hacked"},
+                    {"client_id": "bad_cli", "score": 100, "verdict": "Genius"},
+                ):
+                    code, _ = self._request("/history", bad_payload)
+                    self.assertEqual(code, 400, f"Must reject forged history payload: {bad_payload!r}")
+
+                # Valid writes cap persisted runs to MAX_HISTORY_RUNS_PER_CLIENT
+                for i in range(game.MAX_HISTORY_RUNS_PER_CLIENT + 5):
+                    game.record_run(
+                        "prune_cli",
+                        {"ts": f"2026-12-28T00:{i:02d}:00Z", "title": f"Run {i}", "mode": "shift", "grade": "A", "score": 500 + i, "solved": 5},
+                    )
+                stored = game.get_history("prune_cli", limit=50)
+                self.assertEqual(len(stored["runs"]), game.MAX_HISTORY_RUNS_PER_CLIENT)
+                self.assertEqual(stored["runs"][0]["title"], f"Run {game.MAX_HISTORY_RUNS_PER_CLIENT + 4}")
+
+    def test_generation_frequency_limits_and_json_size_cap(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            isolated_db = str(Path(tmp_dir) / "genlimit.db")
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "BLACKBOX_DB": isolated_db,
+                    "BLACKBOX_IP_RPM": "20",
+                    "BLACKBOX_IP_DAILY": "50",
+                    "BLACKBOX_GEN_RPM": "1",
+                    "BLACKBOX_GEN_DAILY": "2",
+                    "BLACKBOX_GLOBAL_DAILY": "100",
+                    "SARVAM_API_KEY": "test-key",
+                },
+                clear=False,
+            ):
+                fake_gen = {
+                    "severity": "SEV-1",
+                    "service": "db",
+                    "title": "Deadlock",
+                    "call": "Queries deadlocked!",
+                    "evidence": {"logs": "ERROR deadlock", "metrics": "Locks 50", "code": "tx.begin()"},
+                    "fixes": ["Order row locks consistently", "Restart Postgres pod", "Increase connection timeout", "Disable transaction logging"],
+                    "answer": 0,
+                    "hints": ["Check lock order."],
+                    "keywords": ["lock", "order"],
+                }
+                with mock.patch("sarvam.generate_scenario", return_value=fake_gen):
+                    with mock.patch("sarvam.teammate", return_value="Check locks!"):
+                        with mock.patch("sarvam.speak", return_value="QUJD"):
+                            s1, _ = self._request("/generate", {"topic": "Deadlock"})
+                self.assertEqual(s1, 200)
+
+                # 2nd /generate within 60s hits generation RPM limit (429) without breaking /start
+                s2, g_err = self._request("/generate", {"topic": "Deadlock 2"})
+                self.assertEqual(s2, 429)
+                self.assertIn("generation", json.loads(g_err)["error"].lower())
+
+                s_start, _ = self._request("/start", {"level": 0, "lang": "en-IN"})
+                self.assertEqual(s_start, 200)
+
+                # Tight JSON size cap (32 KB) protects non-upload routes
+                oversized = {"question": "x" * (server.MAX_JSON_BYTES + 100)}
+                s_big, _ = self._request("/ask", oversized)
+                self.assertEqual(s_big, 413)
+
+    def test_provider_timeout_and_secret_redaction(self):
+        with mock.patch.dict(os.environ, {"SARVAM_API_KEY": "sk_live_secret_123456"}):
+            with mock.patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
+                with self.assertRaises(TimeoutError):
+                    sarvam.generate_scenario("Redis lag")
+                status, gen_body = self._request("/generate", {"topic": "Redis lag"})
+                self.assertEqual(status, 502)
+                self.assertNotIn("sk_live_secret_123456", gen_body.decode("utf-8"))
+
+                # Gameplay routes degrade cleanly to offline state/self-check on provider timeouts
+                status, ask_body = self._request("/ask", {"level": 0, "question": "status?"})
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(ask_body)["mode"], "text")
+
+            req = urllib.request.Request("https://api.sarvam.ai/v2/chat/completions")
+            err = urllib.error.HTTPError(req.full_url, 500, "Server Error", {}, None)
+            err.read = lambda: b"Failed auth with token sk_live_secret_123456 inside body"
+            with mock.patch("urllib.request.urlopen", side_effect=err):
+                with self.assertRaises(RuntimeError) as ctx:
+                    sarvam._chat([{"role": "user", "content": "hi"}])
+                self.assertNotIn("sk_live_secret_123456", str(ctx.exception))
+                self.assertIn("[redacted-key]", str(ctx.exception))
 
 
 if __name__ == "__main__":

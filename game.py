@@ -24,6 +24,12 @@ DEFAULT_DB_PATH = Path(__file__).with_name("blackbox.db")
 _DB_LOCK = threading.Lock()
 _RATE_LOCK = threading.Lock()
 _IP_WINDOWS = {}
+_GEN_WINDOWS = {}
+MAX_HISTORY_RUNS_PER_CLIENT = 50
+MAX_BREAKDOWN_ITEMS = 12
+ALLOWED_MODES = frozenset({"shift", "Shift", "custom", "guided", "interview"})
+ALLOWED_GRADES = frozenset({"", "S", "A", "B", "C", "Ungraded"})
+ALLOWED_VERDICTS = frozenset({"", "Strong Hire", "Hire", "Needs Practice", "Ungraded", "Not Assessed"})
 _RNG = random.SystemRandom()
 _TRUSTED_PROXY_NETS = (
     ipaddress.ip_network("127.0.0.0/8"),
@@ -971,25 +977,63 @@ def get_history(client_id=None, limit=12):
     return {"runs": runs, "mastery": mastery}
 
 
+def _bounded_int(val, key, lo, hi, default=0):
+    if val is None or val == "":
+        return default
+    if isinstance(val, bool):
+        raise ValueError(f"Invalid numeric field: {key}")
+    if isinstance(val, (int, float)):
+        if isinstance(val, float) and val != val:
+            raise ValueError(f"Invalid numeric field: {key}")
+        parsed = int(val)
+    else:
+        try:
+            parsed = int(val)
+        except (TypeError, ValueError) as err:
+            raise ValueError(f"Invalid numeric field: {key}") from err
+    if parsed < lo or parsed > hi:
+        raise ValueError(f"Field out of allowed range: {key}")
+    return parsed
+
+
 def record_run(client_id, payload):
-    """Persist a completed shift run and/or update category mastery counters."""
+    """Persist a validated completed shift run and/or update category mastery counters."""
     cid = _clean_client_id(client_id)
     if not isinstance(payload, dict):
         raise ValueError("Expected run object")
     ts = str(payload.get("ts", ""))[:40]
-    title = str(payload.get("title", "Production Shift"))[:120]
-    category = str(payload.get("category", "pool"))[:32]
-    category_label = str(payload.get("categoryLabel", category))[:64]
-    mode = str(payload.get("mode", "Shift"))[:32]
-    grade = str(payload.get("grade", ""))[:8]
-    verdict = str(payload.get("verdict", ""))[:32]
-    score = int(payload.get("score", 0))
-    hints = max(0, int(payload.get("hints", 0)))
-    wrong = max(0, int(payload.get("wrong", 0)))
-    elapsed = max(0, int(payload.get("elapsed", payload.get("elapsed_s", 0))))
-    solved = max(0, int(payload.get("solved", 0)))
+    title = str(payload.get("title", "Production Shift")).strip()[:120] or "Production Shift"
+    category = re.sub(r"[^a-zA-Z0-9_-]", "", str(payload.get("category", "pool")))[:32] or "custom"
+    category_label = str(payload.get("categoryLabel", category)).strip()[:64] or category
+    mode = str(payload.get("mode", "shift")).strip()[:32]
+    if mode not in ALLOWED_MODES:
+        raise ValueError(f"Unsupported run mode: {mode!r}")
+    grade = str(payload.get("grade", "")).strip()[:16]
+    if grade not in ALLOWED_GRADES:
+        raise ValueError(f"Unsupported grade: {grade!r}")
+    verdict = str(payload.get("verdict", "")).strip()[:32]
+    if verdict not in ALLOWED_VERDICTS:
+        raise ValueError(f"Unsupported verdict: {verdict!r}")
+    score = _bounded_int(payload.get("score", 0), "score", 0, 50000, default=0)
+    hints = _bounded_int(payload.get("hints", 0), "hints", 0, 500, default=0)
+    wrong = _bounded_int(payload.get("wrong", 0), "wrong", 0, 500, default=0)
+    elapsed = _bounded_int(payload.get("elapsed", payload.get("elapsed_s", 0)), "elapsed", 0, 86400, default=0)
+    solved = _bounded_int(payload.get("solved", 0), "solved", 0, 25, default=0)
     raw_breakdown = payload.get("breakdown")
-    breakdown = raw_breakdown if isinstance(raw_breakdown, list) else []
+    if raw_breakdown is not None and not isinstance(raw_breakdown, list):
+        raise ValueError("Breakdown must be a list")
+    breakdown = []
+    for item in (raw_breakdown or [])[:MAX_BREAKDOWN_ITEMS]:
+        if isinstance(item, dict) and item.get("id"):
+            breakdown.append(
+                {
+                    "id": re.sub(r"[^a-zA-Z0-9_-]", "", str(item["id"]))[:32],
+                    "label": str(item.get("label") or item["id"]).strip()[:64],
+                    "solved": bool(item.get("solved")),
+                    "clean": bool(item.get("clean")),
+                    "score": _bounded_int(item.get("score", 0), "breakdown.score", 0, 10000, default=0),
+                }
+            )
     mastery_only = bool(payload.get("mastery_only"))
 
     with _DB_LOCK:
@@ -1020,6 +1064,14 @@ def record_run(client_id, payload):
                         time.time(),
                     ),
                 )
+                conn.execute(
+                    """
+                    DELETE FROM runs WHERE client_id = ? AND id NOT IN (
+                        SELECT id FROM runs WHERE client_id = ? ORDER BY id DESC LIMIT ?
+                    )
+                    """,
+                    (cid, cid, MAX_HISTORY_RUNS_PER_CLIENT),
+                )
             cats = breakdown if breakdown else (
                 [
                     {
@@ -1034,9 +1086,9 @@ def record_run(client_id, payload):
                 else []
             )
             for item in cats:
-                if not isinstance(item, dict) or not item.get("id"):
+                if not item.get("id"):
                     continue
-                cat_id = str(item["id"])[:32]
+                cat_id = item["id"]
                 cat_label = str(item.get("label") or category_label or cat_id)[:64]
                 cur = conn.execute(
                     "SELECT attempts, passes, clean, best FROM mastery WHERE client_id = ? AND category = ?",
@@ -1131,23 +1183,29 @@ def _env_int(name, default):
         return default
 
 
-def check_rate_limit(client_ip, cost=1, now=None):
-    """Enforce per-IP sliding window + daily cap and persisted global daily cap."""
+def check_rate_limit(client_ip, cost=1, scope="default", now=None):
+    """Enforce per-IP sliding window, daily cap, generation budget, and global daily cap."""
     ts = float(now if now is not None else time.time())
     ip_rpm = _env_int("BLACKBOX_IP_RPM", 60)
     ip_daily = _env_int("BLACKBOX_IP_DAILY", 250)
     global_daily = _env_int("BLACKBOX_GLOBAL_DAILY", 2000)
+    gen_rpm = _env_int("BLACKBOX_GEN_RPM", 8)
+    gen_daily = _env_int("BLACKBOX_GEN_DAILY", 30)
 
     day = time.strftime("%Y-%m-%d", time.gmtime(ts))
     retry_midnight = max(1, 86400 - (int(ts) % 86400))
     ip_scope = f"ip:{client_ip}"
+    gen_scope = f"gen:{client_ip}"
     win_key = (str(_db_path()), client_ip)
 
     with _RATE_LOCK:
         dq = _IP_WINDOWS.setdefault(win_key, deque())
+        gdq = _GEN_WINDOWS.setdefault(win_key, deque())
         cutoff = ts - 60.0
         while dq and dq[0] <= cutoff:
             dq.popleft()
+        while gdq and gdq[0] <= cutoff:
+            gdq.popleft()
 
         with _DB_LOCK:
             with _connect() as conn:
@@ -1159,8 +1217,17 @@ def check_rate_limit(client_ip, cost=1, now=None):
                     "SELECT count FROM daily_usage WHERE day = ? AND scope = ?",
                     (day, ip_scope),
                 ).fetchone()
+                gen_row = (
+                    conn.execute(
+                        "SELECT count FROM daily_usage WHERE day = ? AND scope = ?",
+                        (day, gen_scope),
+                    ).fetchone()
+                    if scope == "gen"
+                    else None
+                )
                 g_used = int(g_row["count"]) if g_row else 0
                 ip_used = int(ip_row["count"]) if ip_row else 0
+                gen_used = int(gen_row["count"]) if gen_row else 0
 
                 if g_used + cost > global_daily:
                     return False, "Daily service AI capacity reached. Please retry after UTC midnight or switch to offline mode.", retry_midnight
@@ -1171,6 +1238,15 @@ def check_rate_limit(client_ip, cost=1, now=None):
                 if len(dq) >= ip_rpm:
                     retry_after = max(1, int(60.0 - (ts - dq[0])) + 1)
                     return False, f"Rate limit exceeded for your IP. Retry in {retry_after}s.", retry_after
+
+                if scope == "gen":
+                    if gen_used + cost > gen_daily:
+                        return False, "Daily custom scenario generation limit reached for your IP.", retry_midnight
+                    if gen_rpm <= 0:
+                        return False, "Scenario generation rate limit exceeded.", 60
+                    if len(gdq) >= gen_rpm:
+                        retry_after = max(1, int(60.0 - (ts - gdq[0])) + 1)
+                        return False, f"Generation rate limit reached. Retry in {retry_after}s.", retry_after
 
                 conn.execute(
                     """
@@ -1186,5 +1262,14 @@ def check_rate_limit(client_ip, cost=1, now=None):
                     """,
                     (day, ip_scope, cost),
                 )
+                if scope == "gen":
+                    conn.execute(
+                        """
+                        INSERT INTO daily_usage (day, scope, count) VALUES (?, ?, ?)
+                        ON CONFLICT(day, scope) DO UPDATE SET count = count + excluded.count
+                        """,
+                        (day, gen_scope, cost),
+                    )
+                    gdq.append(ts)
                 dq.append(ts)
     return True, "", 0

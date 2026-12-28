@@ -50,6 +50,8 @@ SARVAM_ROUTES = frozenset(
         "/debrief",
     }
 )
+GEN_ROUTES = frozenset({"/generate", "/postmortem-drill"})
+MAX_JSON_BYTES = 32_768
 MAX_AUDIO_BYTES = 3_000_000
 MAX_PDF_BYTES = 4_000_000
 MAX_TEXT_CHARS = 2_000
@@ -179,7 +181,8 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         if path in SARVAM_ROUTES:
             client_ip = game.extract_client_ip(self.headers, self.client_address[0])
-            allowed, msg, retry_after = game.check_rate_limit(client_ip)
+            scope = "gen" if path in GEN_ROUTES else "default"
+            allowed, msg, retry_after = game.check_rate_limit(client_ip, scope=scope)
             if not allowed:
                 return self.send(
                     {"error": msg, "retry_after": retry_after},
@@ -190,9 +193,15 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", 0))
         except ValueError:
             return self.send({"error": "invalid content-length"}, status=400)
-        limit = MAX_PDF_BYTES if path == "/postmortem-drill" else MAX_AUDIO_BYTES
+        if path == "/postmortem-drill":
+            limit = MAX_PDF_BYTES
+        elif path == "/transcribe":
+            limit = MAX_AUDIO_BYTES
+        else:
+            limit = MAX_JSON_BYTES
         if size < 0 or size > limit:
-            return self.send({"error": f"Payload too large (max {limit // 1_000_000} MB)."}, status=413)
+            cap_label = f"{limit // 1_000_000} MB" if limit >= 1_000_000 else f"{limit // 1024} KB"
+            return self.send({"error": f"Payload too large (max {cap_label})."}, status=413)
         raw = self.rfile.read(size)
 
         if path == "/postmortem-drill":
@@ -232,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as err:
                 return self.send({"error": str(err)}, status=400)
             except Exception as err:
-                print("Sarvam postmortem PDF error:", err)
+                print("Sarvam postmortem PDF error:", sarvam.sanitize_error(err))
                 return self.send({"error": "Could not extract or build a drill from that PDF."}, status=502)
             state = game.init_session(sid, session_id=session_id)
             s = game.public(sid, session_id=session_id)
@@ -279,10 +288,10 @@ class Handler(BaseHTTPRequestHandler):
                         if lid.get("script_code"):
                             result["script_code"] = lid["script_code"]
                     except Exception as lid_err:
-                        print("Sarvam LID warning:", lid_err)
+                        print("Sarvam LID warning:", sarvam.sanitize_error(lid_err))
                 return self.send(result)
             except Exception as err:
-                print("Sarvam STT error:", err)
+                print("Sarvam STT error:", sarvam.sanitize_error(err))
                 return self.send({"error": "Transcription failed."}, status=502)
 
         try:
@@ -317,7 +326,7 @@ class Handler(BaseHTTPRequestHandler):
                     raw_scen = sarvam.generate_scenario(topic.strip()[:120], seniority=seniority)
                     sid, scen = game.register_scenario(raw_scen)
                 except Exception as err:
-                    print("Sarvam generate error:", err)
+                    print("Sarvam generate error:", sarvam.sanitize_error(err))
                     return self.send({"error": "Could not generate scenario for that topic. Try again."}, status=502)
                 state = game.init_session(sid, session_id=session_id)
                 s = game.public(sid, session_id=session_id)
@@ -438,7 +447,7 @@ class Handler(BaseHTTPRequestHandler):
                     translated = sarvam.translate(text, target, source_language_code=source, mode=mode)
                     return self.send({"text": translated, "target": target, "mode": mode})
                 except Exception as err:
-                    print("Sarvam translate error:", err)
+                    print("Sarvam translate error:", sarvam.sanitize_error(err))
                     return self.send({"error": "Translation failed."}, status=502)
             if path == "/fix":
                 level = _level_field(d)

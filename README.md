@@ -37,14 +37,18 @@ Without `SARVAM_API_KEY`, BlackBox runs in **Text Fallback Mode** across the 5 b
 python sarvam.py
 ```
 
-Verifies `teammate` (`/v2/chat/completions`), `speak` (`bulbul:v4-flash`), `transcribe` (`saaras:v4` + `keyterms`), `identify_language` (`/text-lid`), `translate` (`mayura:v1`), `reply`, `run_diagnostic`, and `judge`.
+Runs 11 checks verifying `teammate` (`/v2/chat/completions`), `speak` (`bulbul:v4-flash`), `transcribe` (`saaras:v4` + `keyterms` in English, Hindi, and code-mixed), `identify_language` (`/text-lid`), `translate` (`mayura:v1`), `reply`, `run_diagnostic`, `judge`, `generate_scenario`, `interview_probe`, and `interview_grade`.
 
 ## Deploy (Docker — Vercel Container Runtime, Render, or Railway)
 
 Includes `Dockerfile`, `Dockerfile.vercel`, `.dockerignore`, `render.yaml`, and `railway.toml`. `server.py` binds to `HOST` (`0.0.0.0`) and `PORT` (default `8000`) and exposes `GET /health`.
 
 - **Vercel Containers (Live)**: `https://blackbox-console-lake.vercel.app` (uses `Dockerfile.vercel` with `PORT=80`, `BLACKBOX_DB=/tmp/blackbox.db`, `BLACKBOX_TRUST_PROXY=1`).
-- **Rate Limits**: All Sarvam-backed routes enforce per-IP (`BLACKBOX_IP_RPM=60`, `BLACKBOX_IP_DAILY=250`) and persisted global daily (`BLACKBOX_GLOBAL_DAILY=2000`) caps using proxy-safe `X-Forwarded-For` extraction (`BLACKBOX_TRUST_PROXY=auto`, `BLACKBOX_PROXY_HOPS=1`).
+- **Rate Limits & Budgets**: All Sarvam-backed routes enforce per-IP (`BLACKBOX_IP_RPM=60`, `BLACKBOX_IP_DAILY=250`), generation-specific (`BLACKBOX_GEN_RPM=8`, `BLACKBOX_GEN_DAILY=30` on `/generate` and `/postmortem-drill`), and persisted global daily (`BLACKBOX_GLOBAL_DAILY=2000`) caps using proxy-safe `X-Forwarded-For` extraction (`BLACKBOX_TRUST_PROXY=auto`, `BLACKBOX_PROXY_HOPS=1`).
+- **Payload Caps & Credential Hygiene**: Request sizes are capped at `32 KB` (JSON), `3 MB` (audio uploads on `/transcribe`), and `4 MB` (PDF uploads on `/postmortem-drill`). `.env` is excluded by `.gitignore`, `.dockerignore`, and `.vercelignore`, and API error strings sanitize any key tokens.
+- **Deployment Limitations**:
+  - `Dockerfile.vercel` places SQLite at `/tmp/blackbox.db`: active sessions, custom generated drills, history, and daily quota counters reset on container cold starts or scale-to-zero and are not shared across multiple replicas. Use single-instance deployment with a persistent `/data` volume (`Dockerfile`) or migrate state/rate counters to managed Postgres/Redis before scaling out horizontally.
+  - Per-IP sliding 60s RPM windows (`_IP_WINDOWS` / `_GEN_WINDOWS`) live in process memory per server worker.
 - **Render**: Create a Web Service / Blueprint from the repo, add `SARVAM_API_KEY` in Environment Variables, and deploy.
 - **Railway**: Create a Project from the GitHub repo, add `SARVAM_API_KEY` under Variables, and deploy.
 
