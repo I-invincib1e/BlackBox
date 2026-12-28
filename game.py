@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import random
 import re
 import sqlite3
 import threading
@@ -20,14 +21,23 @@ DEFAULT_ERROR_RATE = 62
 DEFAULT_SESSION_ID = "default"
 DEFAULT_DB_PATH = Path(__file__).with_name("blackbox.db")
 _DB_LOCK = threading.Lock()
+_RNG = random.SystemRandom()
 
 _DISMISSIVE_RE = re.compile(
     r"\b(?:pool|db|database|connection|connections|query|orders|cache|redis|key|keys|"
     r"retry|retries|gateway|buffer|memory|heap|ram|service|system|it|everything)\s+"
     r"(?:is|are|looks?|seems?|appears?)\s+"
     r"(?:fine|ok|okay|good|healthy|normal|stable|working|clean)\b"
+    r"|\b(?:is|are|was|were|looks?|seems?|appears?)\s+never\s+"
+    r"(?:exhausted|full|leaking|slow|broken|down|failing|hit|saturated|blocked|leaked)\b"
     r"|\bnothing\s+(?:is\s+)?(?:wrong|broken|leaking)\b"
     r"|\bno\s+(?:bug|issue|problem|leak|errors?)\b"
+    r"|^\s*[\w_-]+\s+(?:never|ok|fine|good)\s*\.?\s*$"
+)
+
+_REFUSAL_DEFENSE_RE = re.compile(
+    r"\b(?:never|not|won't|will not|don't|do not|skip|avoid|refuse)\b"
+    r"[^.!?\n]{0,45}\b(?:monitor\w*|alert\w*|metric\w*|rollback\w*|roll\s+back|canary|test\w*|validat\w*|check\w*|verify\w*)\b"
 )
 
 BASE_KEYTERMS = (
@@ -77,6 +87,7 @@ def _connect():
                 wrong_count INTEGER NOT NULL,
                 sla_ticks INTEGER NOT NULL DEFAULT 0,
                 solved INTEGER NOT NULL DEFAULT 0,
+                fix_order TEXT NOT NULL DEFAULT '[0,1,2,3]',
                 updated_at REAL NOT NULL,
                 PRIMARY KEY (session_id, level_ref)
             );
@@ -113,6 +124,8 @@ def _connect():
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
         if "sla_ticks" not in cols:
             conn.execute("ALTER TABLE sessions ADD COLUMN sla_ticks INTEGER NOT NULL DEFAULT 0")
+        if "fix_order" not in cols:
+            conn.execute("ALTER TABLE sessions ADD COLUMN fix_order TEXT NOT NULL DEFAULT '[0,1,2,3]'")
         run_cols = {r["name"] for r in conn.execute("PRAGMA table_info(runs)").fetchall()}
         if "grade" not in run_cols:
             conn.execute("ALTER TABLE runs ADD COLUMN grade TEXT NOT NULL DEFAULT ''")
@@ -146,6 +159,20 @@ def _level_key(level):
     if isinstance(level, int) and not isinstance(level, bool):
         return str(level)
     return str(level).strip()
+
+
+def _parse_fix_order(raw_val, count=4):
+    try:
+        parsed = json.loads(raw_val or "[]")
+        if (
+            isinstance(parsed, list)
+            and len(parsed) == count
+            and sorted(parsed) == list(range(count))
+        ):
+            return parsed
+    except Exception:
+        pass
+    return list(range(count))
 
 
 def _state_dict(row, level):
@@ -214,6 +241,13 @@ def normalize_scenario(raw):
             if tokens:
                 groups.append(tokens)
 
+    self_check = str(raw.get("self_check") or "").strip() or (
+        f"Expected fix: {fixes[answer]}. Verify how {', '.join(keywords[:3])} explain the failure on {service}."
+    )
+    defense_check = str(raw.get("defense_check") or "").strip() or (
+        f"Deploy '{fixes[answer]}' via canary rollout, monitor error rate and saturation metrics on {service}, and auto-rollback on regression."
+    )
+
     return {
         "id": str(raw.get("id", "custom")).strip()[:32] or "custom",
         "severity": sev_raw,
@@ -223,6 +257,8 @@ def normalize_scenario(raw):
         "evidence": {"logs": logs, "metrics": metrics, "code": code},
         "fixes": fixes,
         "answer": answer,
+        "self_check": self_check,
+        "defense_check": defense_check,
         "hints": hints,
         "keywords": keywords,
         "mechanism_groups": groups,
@@ -277,22 +313,29 @@ def get_scenario(ref):
     raise ValueError(f"Unknown scenario reference: {ref!r}")
 
 
+def _shuffled_order(count=4):
+    order = list(range(count))
+    _RNG.shuffle(order)
+    return order
+
+
 def init_session(level, session_id=None):
-    """Create or reset authoritative incident state for a session and level."""
+    """Create or reset authoritative incident state with per-session shuffled fixes."""
     s = get_scenario(level)
     sid = _clean_session_id(session_id)
     lkey = _level_key(level)
     now = time.time()
     base_logs = s["evidence"]["logs"]
     metrics = s["evidence"]["metrics"]
+    order_json = json.dumps(_shuffled_order(len(s["fixes"])))
     with _DB_LOCK:
         with _connect() as conn:
             conn.execute(
                 """
                 INSERT INTO sessions (
                     session_id, level_ref, base_logs, extra_logs, current_metrics,
-                    health, error_rate, wrong_count, sla_ticks, solved, updated_at
-                ) VALUES (?, ?, ?, '', ?, ?, ?, 0, 0, 0, ?)
+                    health, error_rate, wrong_count, sla_ticks, solved, fix_order, updated_at
+                ) VALUES (?, ?, ?, '', ?, ?, ?, 0, 0, 0, ?, ?)
                 ON CONFLICT(session_id, level_ref) DO UPDATE SET
                     base_logs = excluded.base_logs,
                     extra_logs = '',
@@ -302,9 +345,10 @@ def init_session(level, session_id=None):
                     wrong_count = 0,
                     sla_ticks = 0,
                     solved = 0,
+                    fix_order = excluded.fix_order,
                     updated_at = excluded.updated_at
                 """,
-                (sid, lkey, base_logs, metrics, DEFAULT_HEALTH, DEFAULT_ERROR_RATE, now),
+                (sid, lkey, base_logs, metrics, DEFAULT_HEALTH, DEFAULT_ERROR_RATE, order_json, now),
             )
             row = conn.execute(
                 "SELECT * FROM sessions WHERE session_id = ? AND level_ref = ?",
@@ -323,19 +367,42 @@ def _ensure_session_row(conn, level, sid):
         return row
     s = get_scenario(level)
     now = time.time()
+    order_json = json.dumps(_shuffled_order(len(s["fixes"])))
     conn.execute(
         """
         INSERT INTO sessions (
             session_id, level_ref, base_logs, extra_logs, current_metrics,
-            health, error_rate, wrong_count, sla_ticks, solved, updated_at
-        ) VALUES (?, ?, ?, '', ?, ?, ?, 0, 0, 0, ?)
+            health, error_rate, wrong_count, sla_ticks, solved, fix_order, updated_at
+        ) VALUES (?, ?, ?, '', ?, ?, ?, 0, 0, 0, ?, ?)
         """,
-        (sid, lkey, s["evidence"]["logs"], s["evidence"]["metrics"], DEFAULT_HEALTH, DEFAULT_ERROR_RATE, now),
+        (sid, lkey, s["evidence"]["logs"], s["evidence"]["metrics"], DEFAULT_HEALTH, DEFAULT_ERROR_RATE, order_json, now),
     )
     return conn.execute(
         "SELECT * FROM sessions WHERE session_id = ? AND level_ref = ?",
         (sid, lkey),
     ).fetchone()
+
+
+def get_fix_order(level, session_id=None):
+    """Return the fix permutation [orig_idx...] for a session (identity when session_id is None)."""
+    s = get_scenario(level)
+    count = len(s["fixes"])
+    if session_id is None:
+        return list(range(count))
+    sid = _clean_session_id(session_id)
+    with _DB_LOCK:
+        with _connect() as conn:
+            row = _ensure_session_row(conn, level, sid)
+            return _parse_fix_order(row["fix_order"], count)
+
+
+def resolve_fix_index(level, fix, session_id=None):
+    """Map a presented fix index back to its canonical original scenario index."""
+    s = get_scenario(level)
+    if not isinstance(fix, int) or isinstance(fix, bool) or not 0 <= fix < len(s["fixes"]):
+        raise ValueError(f"Invalid fix index: {fix}")
+    order = get_fix_order(level, session_id=session_id)
+    return order[fix]
 
 
 def get_session_state(level, session_id=None):
@@ -438,16 +505,18 @@ def stt_keyterms(level=None):
     return unique[:50]
 
 
-def public(level):
-    """What the browser may see: never the answer, hints or keywords."""
+def public(level, session_id=None):
+    """What the browser may see: never the answer, hints, keywords, or fix map."""
     s = get_scenario(level)
     is_custom = isinstance(level, str)
+    order = get_fix_order(level, session_id=session_id)
+    fixes = [s["fixes"][i] for i in order]
     return {
         "title": s["title"],
         "severity": s.get("severity", "SEV-1"),
         "service": s.get("service", "prod-api"),
         "call": s["call"],
-        "fixes": s["fixes"],
+        "fixes": fixes,
         "level": level,
         "total": 1 if is_custom else len(SCENARIOS),
         "custom": is_custom,
@@ -484,15 +553,58 @@ def _token_matches(lowered, token):
     return bool(re.search(rf"\b{re.escape(tok)}\b", lowered))
 
 
-def explain_fallback(level, reason):
-    """Deterministic causal explanation validator when Sarvam LLM judge is offline."""
-    s = get_scenario(level)
-    lowered = (reason or "").strip().lower()
+def self_check_text(scenario):
+    """Return the reference root-cause self-check explanation for a scenario."""
+    if scenario.get("self_check"):
+        return str(scenario["self_check"]).strip()
+    fix_label = scenario["fixes"][scenario["answer"]]
+    kws = ", ".join((scenario.get("keywords") or [])[:3])
+    return f"Expected fix: {fix_label}. Verify how {kws or 'the bug'} explains the telemetry failure."
+
+
+def defense_check_text(scenario):
+    """Return the reference rollout & rollback self-check answer for a scenario."""
+    if scenario.get("defense_check"):
+        return str(scenario["defense_check"]).strip()
+    fix_label = scenario["fixes"][scenario["answer"]]
+    svc = scenario.get("service", "prod-api")
+    return f"Roll out '{fix_label}' via a small canary, watch {svc} error rate/latency metrics, and auto-rollback on regression."
+
+
+def validate_explanation_syntax(reason):
+    """Reject empty, stub, or negated denial explanations before or without an LLM."""
+    cleaned = (reason or "").strip()
+    lowered = cleaned.lower()
     if not lowered:
         return False, "Explain what caused the failure before applying the fix."
+    words = re.findall(r"[\w]+", lowered)
+    if len(words) < 3:
+        return False, "Provide a full root-cause explanation rather than a short fragment."
     if _DISMISSIVE_RE.search(lowered):
-        return False, "Explain the underlying failure mechanism instead of dismissing the symptom."
+        return False, "Explain the underlying failure mechanism instead of denying or dismissing the outage."
+    return True, ""
 
+
+def validate_defense_syntax(defense):
+    """Reject empty, fragment, or monitoring/rollback-refusal rollout defenses."""
+    cleaned = (defense or "").strip()
+    lowered = cleaned.lower()
+    if not lowered:
+        return False, "Speak or type your rollout and rollback defense first."
+    if _REFUSAL_DEFENSE_RE.search(lowered):
+        return False, "Production changes require active monitoring and a concrete rollback signal."
+    if len(re.findall(r"[\w]+", lowered)) < 3:
+        return False, "Explain how you will monitor and roll back the deployment."
+    return True, ""
+
+
+def explain_fallback(level, reason):
+    """Deterministic causal explanation check helper; never grants a pass on its own."""
+    s = get_scenario(level)
+    ok_syntax, err_msg = validate_explanation_syntax(reason)
+    if not ok_syntax:
+        return False, err_msg
+    lowered = (reason or "").strip().lower()
     groups = s.get("mechanism_groups") or []
     if groups:
         matched_groups = sum(1 for grp in groups if any(_token_matches(lowered, tok) for tok in grp))
@@ -559,18 +671,59 @@ def offline_interview_probe(level):
 
 
 def offline_interview_grade(level, defense):
-    text = (defense or "").lower().strip()
-    signals = ("rollback", "canary", "monitor", "metric", "alert", "latency", "error", "lock", "test", "gradual", "zero")
-    hits = sum(1 for w in signals if w in text)
-    passed = len(text) >= 15 and hits >= 1
-    safety = 4 if hits >= 2 else (3 if passed else 2)
-    comm = 4 if len(text) >= 25 else 3
+    """Return ungraded with self-check and zero pass/bonus when interviewer is unavailable."""
+    s = get_scenario(level)
+    valid_syntax, syntax_msg = validate_defense_syntax(defense)
+    feedback = (
+        f"AI interviewer unavailable — marked ungraded (no pass, no bonus). {syntax_msg}".strip()
+        if not valid_syntax
+        else "AI interviewer unavailable — marked ungraded (no pass, no bonus). Compare your plan against the self-check answer."
+    )
     return {
-        "passed": passed,
-        "bonus": 200 if passed else 0,
-        "rubric": {"diagnosis": 4, "production_safety": safety, "communication": comm},
-        "feedback": "Good rollout and monitoring thinking." if passed else "Mention how you would validate metrics or roll back safely.",
+        "status": "ungraded",
+        "ungraded": True,
+        "passed": False,
+        "bonus": 0,
+        "rubric": None,
+        "self_check": defense_check_text(s),
+        "feedback": feedback,
     }
+
+
+def check_interview_defense(level, fix, defense, grader=None, session_id=None):
+    """Grade rollout defense with LLM interviewer, or return ungraded with self-check."""
+    s = get_scenario(level)
+    orig_fix = resolve_fix_index(level, fix, session_id=session_id)
+    cleaned = (defense or "").strip()
+    valid_syntax, syntax_msg = validate_defense_syntax(cleaned)
+    if not valid_syntax:
+        if grader is not None:
+            return {
+                "status": "rejected",
+                "ungraded": False,
+                "passed": False,
+                "bonus": 0,
+                "rubric": {"diagnosis": 1, "production_safety": 1, "communication": 2},
+                "feedback": syntax_msg,
+            }
+        return offline_interview_grade(level, cleaned)
+
+    if grader is not None:
+        try:
+            res = grader(s, s["fixes"][orig_fix], cleaned)
+            passed = bool(res.get("passed"))
+            return {
+                "status": "passed" if passed else "rejected",
+                "ungraded": False,
+                "passed": passed,
+                "bonus": int(res.get("bonus", 250 if passed else 0)) if passed else 0,
+                "rubric": res.get("rubric"),
+                "feedback": str(res.get("feedback", "")).strip(),
+            }
+        except Exception as err:
+            print("Interview grader unavailable, returning ungraded:", err)
+
+    return offline_interview_grade(level, cleaned)
 
 
 def offline_debrief(stats):
@@ -611,18 +764,19 @@ def offline_consequence(level, fix, session_id=None):
 
 
 def check(level, fix, reason, judge=None, consequence=None, session_id=None):
-    """Evaluate a proposed fix + explanation and update authoritative incident state."""
+    """Evaluate a proposed fix + explanation; return ungraded if LLM judge is unavailable."""
     s = get_scenario(level)
-    right = fix == s["answer"]
+    orig_fix = resolve_fix_index(level, fix, session_id=session_id)
+    right = orig_fix == s["answer"]
     if not right:
         cons = None
         if consequence is not None:
             try:
-                cons = consequence(s, s["fixes"][fix], fix)
+                cons = consequence(s, s["fixes"][orig_fix], orig_fix)
             except Exception as err:
                 print("Consequence fallback:", err)
         if not cons:
-            cons = offline_consequence(level, fix, session_id=session_id)
+            cons = offline_consequence(level, orig_fix, session_id=session_id)
         updated_state = apply_session_delta(
             level,
             session_id=session_id,
@@ -636,7 +790,10 @@ def check(level, fix, reason, judge=None, consequence=None, session_id=None):
             "right": False,
             "explained": False,
             "solved": False,
+            "ungraded": False,
+            "status": "wrong_fix",
             "judge": "none",
+            "bonus": 0,
             "feedback": "",
             "consequence": cons,
             "state": updated_state,
@@ -648,52 +805,79 @@ def check(level, fix, reason, judge=None, consequence=None, session_id=None):
             "right": True,
             "explained": False,
             "solved": False,
+            "ungraded": False,
+            "status": "needs_explanation",
             "judge": "none",
+            "bonus": 0,
             "feedback": "Explain what caused the failure before applying the fix.",
             "state": get_session_state(level, session_id=session_id),
         }
 
-    explained = False
-    feedback = ""
-    judge_mode = "keyword"
-    used_llm = False
+    valid_syntax, syntax_msg = validate_explanation_syntax(cleaned)
+    if judge is not None and not valid_syntax:
+        return {
+            "right": True,
+            "explained": False,
+            "solved": False,
+            "ungraded": False,
+            "status": "rejected",
+            "judge": "preflight",
+            "bonus": 0,
+            "feedback": syntax_msg,
+            "state": get_session_state(level, session_id=session_id),
+        }
+
     if judge is not None:
         try:
-            verdict = judge(s, s["fixes"][fix], cleaned)
+            verdict = judge(s, s["fixes"][orig_fix], cleaned)
             explained = bool(verdict["explained"])
             feedback = str(verdict.get("feedback", "")).strip()
-            judge_mode = "llm"
-            used_llm = True
+            if explained:
+                svc = s.get("service", "prod-api")
+                state_now = get_session_state(level, session_id=session_id)
+                target_health = max(state_now["health"] + 34, 88)
+                target_err = min(max(4, state_now["error_rate"] - 45), 12)
+                updated_state = apply_session_delta(
+                    level,
+                    session_id=session_id,
+                    health_delta=target_health - state_now["health"],
+                    error_delta=target_err - state_now["error_rate"],
+                    extra_log=f"INFO  remediation verified on {svc} — error rate recovering",
+                    metrics=f"Status: RECOVERING  |  Health: {target_health}%  |  Error rate: {target_err}%",
+                    solved=True,
+                )
+            else:
+                updated_state = get_session_state(level, session_id=session_id)
+            return {
+                "right": True,
+                "explained": explained,
+                "solved": explained,
+                "ungraded": False,
+                "status": "passed" if explained else "rejected",
+                "judge": "llm",
+                "bonus": 0,
+                "feedback": feedback,
+                "state": updated_state,
+            }
         except Exception as err:
-            print("Judge fallback to keyword check:", err)
+            print("Judge unavailable, returning ungraded:", err)
 
-    if not used_llm:
-        explained, feedback = explain_fallback(level, cleaned)
-
-    if explained:
-        svc = s.get("service", "prod-api")
-        state_now = get_session_state(level, session_id=session_id)
-        target_health = max(state_now["health"] + 34, 88)
-        target_err = min(max(4, state_now["error_rate"] - 45), 12)
-        updated_state = apply_session_delta(
-            level,
-            session_id=session_id,
-            health_delta=target_health - state_now["health"],
-            error_delta=target_err - state_now["error_rate"],
-            extra_log=f"INFO  remediation verified on {svc} — error rate recovering",
-            metrics=f"Status: RECOVERING  |  Health: {target_health}%  |  Error rate: {target_err}%",
-            solved=True,
-        )
-    else:
-        updated_state = get_session_state(level, session_id=session_id)
-
+    feedback = (
+        f"AI judge unavailable — marked ungraded (no pass, no bonus). {syntax_msg}".strip()
+        if not valid_syntax
+        else "AI judge unavailable — marked ungraded (no pass, no bonus). Compare your explanation with the self-check answer."
+    )
     return {
         "right": True,
-        "explained": explained,
-        "solved": explained,
-        "judge": judge_mode,
+        "explained": False,
+        "solved": False,
+        "ungraded": True,
+        "status": "ungraded",
+        "judge": "ungraded",
+        "bonus": 0,
+        "self_check": self_check_text(s),
         "feedback": feedback,
-        "state": updated_state,
+        "state": get_session_state(level, session_id=session_id),
     }
 
 

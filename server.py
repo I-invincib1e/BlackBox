@@ -217,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
                 speaker = _speaker_field(d)
                 session_id = _session_field(d)
                 state = game.init_session(level, session_id=session_id)
-                s = game.public(level)
+                s = game.public(level, session_id=session_id)
                 return self.send(
                     s
                     | voice(s["call"], lang, speaker=speaker)
@@ -242,7 +242,7 @@ class Handler(BaseHTTPRequestHandler):
                     print("Sarvam generate error:", err)
                     return self.send({"error": "Could not generate scenario for that topic. Try again."}, status=502)
                 state = game.init_session(sid, session_id=session_id)
-                s = game.public(sid)
+                s = game.public(sid, session_id=session_id)
                 return self.send(
                     s
                     | voice(scen["call"], lang, speaker=speaker)
@@ -399,14 +399,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(game.record_run(_client_field(data=d), d))
             if path == "/interview":
                 level = _level_field(d)
+                session_id = _session_field(d)
                 s = game.get_scenario(level)
                 fix = _int_field(d, "fix")
-                if not 0 <= fix < len(s["fixes"]):
-                    raise ValueError(f"Invalid fix index: {fix}")
+                orig_fix = game.resolve_fix_index(level, fix, session_id=session_id)
                 phase = d.get("phase")
                 lang = _lang_field(d, required=False)
                 speaker = _speaker_field(d)
-                fix_text = s["fixes"][fix]
+                fix_text = s["fixes"][orig_fix]
                 if phase == "probe":
                     reason = str(d.get("reason", ""))[:MAX_TEXT_CHARS]
                     if not sarvam.has_key():
@@ -423,13 +423,20 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(defense, str) or not defense.strip():
                         raise ValueError("Defense cannot be empty")
                     defense = defense.strip()[:MAX_TEXT_CHARS]
-                    if not sarvam.has_key():
-                        return self.send(game.offline_interview_grade(level, defense))
-                    try:
-                        return self.send(sarvam.interview_grade(s, fix_text, defense, LANGS[lang]))
-                    except Exception as err:
-                        print("Sarvam interview grade error:", err)
-                        return self.send(game.offline_interview_grade(level, defense))
+                    grader_fn = (
+                        (lambda scen, f_text, ans: sarvam.interview_grade(scen, f_text, ans, LANGS[lang]))
+                        if sarvam.has_key()
+                        else None
+                    )
+                    return self.send(
+                        game.check_interview_defense(
+                            level,
+                            fix,
+                            defense,
+                            grader=grader_fn,
+                            session_id=session_id,
+                        )
+                    )
                 raise ValueError(f"Unsupported interview phase: {phase!r}")
             if path == "/debrief":
                 lang = _lang_field(d, required=False)

@@ -11,12 +11,14 @@
       "code": "def checkout(cart):\n    conn = pool.get()\n    total = price(conn, cart)\n    if total == 0:\n        return 'empty'\n    save(conn, cart, total)\n    pool.put(conn)"
     },
     "fixes": [
-      "Restart the server",
-      "Always return the connection (try/finally)",
-      "Add more CPU",
-      "Raise the pool size to 100"
+      "Restart checkout API containers on failure",
+      "Return DB connection in try/finally block",
+      "Double checkout API vCPU allocation 2 to 4",
+      "Expand DB pool max connections from 10 to 100"
     ],
     "answer": 1,
+    "self_check": "When cart total is 0, checkout() returns early before pool.put(conn), leaking connections until the 10-slot pool stays exhausted; returning conn in try/finally fixes the leak.",
+    "defense_check": "Deploy behind a 10% canary watching active DB pool count, /checkout 5xx rate, and p99 latency, with automatic rollback if leaked connections climb.",
     "hints": [
       "Look at whether the connection count ever goes down.",
       "Trace what happens to the connection when the cart is empty."
@@ -57,12 +59,14 @@
       "code": "def history(email):\n    with pool.connection() as conn:\n        return conn.execute(\n            'SELECT * FROM orders WHERE email = ?', [email]\n        )\n\n# indexes on orders: id"
     },
     "fixes": [
-      "Add an index on orders.email",
-      "Raise the pool size to 100",
-      "Restart the database",
-      "Remove the error log"
+      "Create database index on orders.email",
+      "Expand DB pool size from 10 to 100 slots",
+      "Restart Postgres primary to clear locks",
+      "Suppress slow-query and timeout warnings"
     ],
     "answer": 0,
+    "self_check": "Querying orders by unindexed email scans all 4,000,000 rows (~10s), holding pool connections until exhaustion; adding an index on orders.email eliminates the full scan.",
+    "defense_check": "Build the index with CREATE INDEX CONCURRENTLY so writes are not locked, monitor query p99 latency and disk IOPS, and drop/revert the index if write amplification spikes.",
     "hints": [
       "Look at the query execution time versus the indexes listed on the orders table."
     ],
@@ -102,12 +106,14 @@
       "code": "def get_profile(req):\n    cached = cache.get('profile')\n    if cached:\n        return cached\n    data = db.fetch_user(req.user_id)\n    cache.set('profile', data, ttl=300)\n    return data"
     },
     "fixes": [
-      "Lower cache TTL to 30 seconds",
-      "Include req.user_id in the cache key",
-      "Upgrade Redis memory to 16 GB",
-      "Switch /me from GET to POST"
+      "Reduce Redis cache TTL to thirty seconds",
+      "Scope profile Redis key using req.user_id",
+      "Scale Redis cluster memory up to 16 GB",
+      "Change profile /me handler from GET to POST"
     ],
     "answer": 1,
+    "self_check": "get_profile caches user payloads under the static key 'profile' instead of scoping by req.user_id, causing later users to receive the cached first user's profile.",
+    "defense_check": "Roll out the versioned user-scoped key prefix first, flush or invalidate the legacy 'profile' key, monitor /me cache hit ratio and user mismatch alerts, and revert the prefix if serialization breaks.",
     "hints": [
       "Look at how many keys exist in Redis and what key name get_profile passes to cache.get."
     ],
@@ -147,12 +153,14 @@
       "code": "def charge(order):\n    while True:\n        res = gateway.post('/charge', json=order, timeout=2)\n        if res.ok:\n            return res"
     },
     "fixes": [
-      "Add a retry cap and exponential backoff",
-      "Increase the HTTP timeout to 60 seconds",
-      "Restart the payment worker pods",
-      "Disable TLS verification on gateway.post"
+      "Bound retries with exponential backoff",
+      "Raise gateway request timeout to 60s",
+      "Rolling restart payment worker pods now",
+      "Skip TLS certificate check on gateway"
     ],
     "answer": 0,
+    "self_check": "charge() runs an unbounded while True retry loop with no backoff or attempt limit, amplifying 20 req/s checkouts into 640 req/s and triggering HTTP 429 rate limits.",
+    "defense_check": "Canary bounded retries with jittered backoff and a circuit breaker on HTTP 429, watching outbound gateway QPS and checkout success rate with an immediate rollback trigger if 429s persist.",
     "hints": [
       "Compare inbound checkout traffic with outbound gateway calls and look at the loop condition."
     ],
@@ -192,12 +200,14 @@
       "code": "AUDIT_BUFFER = []\n\ndef handle_request(req):\n    AUDIT_BUFFER.append({'path': req.path, 'body': req.raw_bytes})\n    return route(req)"
     },
     "fixes": [
-      "Double the container CPU allocation",
-      "Stream audit logs out or bound and flush the buffer",
-      "Add an index on req.path",
-      "Auto-restart workers every 10 minutes"
+      "Double container vCPU allocation to 4",
+      "Stream or bound and flush audit buffer",
+      "Add database index on request path col",
+      "Restart worker pods every ten minutes"
     ],
     "answer": 1,
+    "self_check": "handle_request appends every request payload into an unbounded global AUDIT_BUFFER list that is never cleared, growing heap linearly until exit code 137 (OOMKilled).",
+    "defense_check": "Canary bounded asynchronous log streaming with backpressure, track RSS memory slope and dropped-event counters, and roll back if heap growth or request latency exceeds baseline.",
     "hints": [],
     "keywords": ["buffer", "memory", "oom", "unbounded", "flush", "append", "grow"],
     "mechanism_groups": [

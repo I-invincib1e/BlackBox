@@ -24,6 +24,7 @@ import {
 let sessionId = createSessionId();
 let level = 0, isCustomRun = false, customTopic = "", total = 5;
 let hints = 0, hintsLeft = 0, totalHints = 0, wrong = 0, incidentWrong = 0, score = 0;
+let gradedCount = 0, ungradedCount = 0, ungradedInterviewCount = 0, pendingUngradedNote = "";
 let selectedFix = 0, seen = new Set(), history = [], shellLog = [], rubrics = [];
 let currentKind = "", currentText = "", translatedText = "", showingTranslation = false, currentCallText = "";
 let serviceHealth = 48, errorRate = 62, currentTitle = "";
@@ -166,7 +167,9 @@ function setBusy(state) {
   $("start").disabled = state;
   $("genBtn").disabled = state;
   $("apply").disabled = state;
+  $("continueUngraded").disabled = state;
   $("submitDefense").disabled = state;
+  $("continueDefenseUngraded").disabled = state;
   $("execBtn").disabled = state;
   $("askBtn").disabled = state;
   $("hint").disabled = state || hintsLeft <= 0;
@@ -177,6 +180,7 @@ function enterIncidentUI(s, playCallAudio = true) {
   level = s.level;
   hints = 0;
   incidentWrong = 0;
+  pendingUngradedNote = "";
   hintsLeft = s.hints_left;
   seen.clear();
   history = [];
@@ -197,6 +201,8 @@ function enterIncidentUI(s, playCallAudio = true) {
   $("game").hidden = false;
   $("solvePane").hidden = false;
   $("defensePane").hidden = true;
+  $("continueUngraded").hidden = true;
+  $("continueDefenseUngraded").hidden = true;
   $("sevBadge").textContent = s.severity || "SEV-1";
   $("sevBadge").className = "sev-badge";
   $("svcBadge").textContent = s.service || "prod-api";
@@ -291,8 +297,8 @@ async function launchCustom(topic) {
   sessionId = createSessionId();
   isCustomRun = true;
   customTopic = clean;
-  wrong = 0; totalHints = 0; score = 0; rubrics = [];
-  timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
+  wrong = 0; totalHints = 0; score = 0; gradedCount = 0; ungradedCount = 0; ungradedInterviewCount = 0;
+  rubrics = []; timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
   setResult("");
   try {
     const s = await post("/generate", {
@@ -340,13 +346,14 @@ async function showDebrief() {
   stopClock();
   updateHud(isCustomRun ? 1 : total);
   const elapsed = elapsedSec();
-  const solvedCount = isCustomRun ? 1 : total;
-  const grade = wrong === 0 && totalHints <= 2 ? "S" : wrong <= 2 ? "A" : "B";
+  const resolvedCount = gradedCount + ungradedCount;
+  const totalCount = isCustomRun ? 1 : total;
+  const grade = gradedCount === 0 ? "Ungraded" : (wrong === 0 && totalHints <= 2 && ungradedCount === 0 ? "S" : wrong <= 2 ? "A" : "B");
   const avgRubric = computeAvgRubric();
 
   const { runs: existingRuns } = getLocalHistory();
   const prevBest = existingRuns.reduce((mx, r) => Math.max(mx, Number(r.score || 0)), 0);
-  $("personalBestBadge").hidden = !(score > prevBest);
+  $("personalBestBadge").hidden = !(score > prevBest && gradedCount > 0);
   const customCat = `custom_${customTopic.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
   await recordCompletedRun({
     id: Date.now(),
@@ -359,8 +366,8 @@ async function showDebrief() {
     elapsed_s: elapsed,
     hints: totalHints,
     wrong,
-    solved: solvedCount,
-    verdict: avgRubric ? avgRubric.verdict : "",
+    solved: gradedCount,
+    verdict: avgRubric ? avgRubric.verdict : (ungradedInterviewCount > 0 ? "Ungraded" : ""),
     rubric: avgRubric,
   });
 
@@ -368,9 +375,9 @@ async function showDebrief() {
   $("game").hidden = true;
   $("debrief").hidden = false;
   $("beacon").className = "state-dot recovered";
-  $("debriefEyebrow").textContent = isCustomRun
-    ? `Postmortem · ${customTopic}`
-    : "Postmortem · 5-Incident Shift Complete";
+  $("debriefEyebrow").textContent = gradedCount === 0
+    ? "Postmortem · Shift Complete (Ungraded)"
+    : (isCustomRun ? `Postmortem · ${customTopic}` : "Postmortem · 5-Incident Shift Complete");
   $("debriefHeading").textContent = avgRubric ? "Engineering & Interview Report" : "Engineering Postmortem Report";
   $("finalGrade").textContent = grade;
   $("finalScore").textContent = String(score);
@@ -383,6 +390,12 @@ async function showDebrief() {
     $("rubricDiag").textContent = `${avgRubric.diagnosis}/5`;
     $("rubricSafe").textContent = `${avgRubric.production_safety}/5`;
     $("rubricComm").textContent = `${avgRubric.communication}/5`;
+  } else if (ungradedInterviewCount > 0) {
+    $("rubricGrid").hidden = false;
+    $("readinessVerdict").textContent = "Ungraded";
+    $("rubricDiag").textContent = "—";
+    $("rubricSafe").textContent = "—";
+    $("rubricComm").textContent = "—";
   } else {
     $("rubricGrid").hidden = true;
   }
@@ -416,9 +429,11 @@ async function showDebrief() {
 
   if (avgRubric && interviewFeedbacks.length) {
     $("reportCompetency").textContent = interviewFeedbacks.join(" ");
+  } else if (gradedCount === 0 && ungradedCount > 0) {
+    $("reportCompetency").textContent = `Completed ${ungradedCount} ungraded incident(s) without Sarvam AI judging (0 pts awarded). Run with SARVAM_API_KEY for graded feedback and bonus scoring.`;
   } else {
     const cleanPct = wrong === 0 ? "100% first-attempt precision" : `${wrong} failed deploy${wrong === 1 ? "" : "s"} before mitigation`;
-    $("reportCompetency").textContent = `Resolved ${solvedCount} incident(s) in ${fmtTime(elapsed)} with ${cleanPct} and ${totalHints} hint(s).`;
+    $("reportCompetency").textContent = `Resolved ${resolvedCount}/${totalCount} incident(s) in ${fmtTime(elapsed)} with ${cleanPct} and ${totalHints} hint(s).`;
   }
 
   const nextRec = pickRecommendedNext();
@@ -433,8 +448,8 @@ async function showDebrief() {
       speaker: $("speaker").value,
       stats: {
         mode: avgRubric ? "interview" : (isCustomRun ? "custom" : "shift"),
-        solved: solvedCount,
-        total: solvedCount,
+        solved: gradedCount,
+        total: totalCount,
         elapsed_s: elapsed,
         hints: totalHints,
         wrong,
@@ -447,15 +462,15 @@ async function showDebrief() {
     $("replayDebrief").hidden = !debriefAudio;
     if (debriefAudio) playAudio(debriefAudio);
   } catch {
-    $("debriefText").textContent = `Resolved ${solvedCount}/${solvedCount} incidents in ${fmtTime(elapsed)} with score ${score}.`;
+    $("debriefText").textContent = `Completed ${resolvedCount}/${totalCount} incidents in ${fmtTime(elapsed)} with score ${score}.`;
   }
 }
 
 $("start").onclick = () => {
   sessionId = createSessionId();
   isCustomRun = false; customTopic = "";
-  level = 0; wrong = 0; totalHints = 0; score = 0; rubrics = [];
-  timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
+  level = 0; wrong = 0; totalHints = 0; score = 0; gradedCount = 0; ungradedCount = 0; ungradedInterviewCount = 0;
+  rubrics = []; timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
   setResult("");
   loadBuiltIn(0, true);
 };
@@ -641,6 +656,7 @@ $("apply").onclick = async () => {
   if (!seen.size) return setResult("Inspect Logs, Metrics, Code, or run a CLI command first.", "err");
   setBusy(true);
   $("apply").textContent = "Deploying...";
+  $("continueUngraded").hidden = true;
   const chosenLabel = [...$("fixList").children][selectedFix]?.querySelector("span:last-child")?.textContent || "";
   try {
     const r = await post("/fix", {
@@ -650,6 +666,37 @@ $("apply").onclick = async () => {
       reason: $("reason").value,
       lang: $("lang").value,
     });
+    if (r.ungraded) {
+      ungradedCount++;
+      logTimeline(`Right fix (ungraded): ${currentTitle}`);
+      decisionLog.push({ ok: true, text: `${chosenLabel} — Ungraded (0 pts)` });
+      const skillId = isCustomRun ? `custom_${customTopic.toLowerCase().replace(/[^a-z0-9]+/g, "_")}` : (SCENARIO_IDS[level] || String(level));
+      const skillLabel = isCustomRun ? customTopic : (CORE_SKILLS[level]?.label || currentTitle);
+      await recordMastery(skillId, skillLabel, false, 0, false);
+      const selfCheck = r.self_check ? ` Self-check: ${r.self_check}` : "";
+      const note = `Right fix — Ungraded (+0 pts, AI judge unavailable).${selfCheck}`;
+      setResult(note, "warn");
+      pendingUngradedNote = "Ungraded (no pass, no bonus).";
+      if ($("interviewMode").checked) {
+        const probe = await post("/interview", {
+          phase: "probe",
+          level,
+          session_id: sessionId,
+          fix: selectedFix,
+          reason: $("reason").value,
+          lang: $("lang").value,
+          speaker: $("speaker").value,
+        });
+        $("solvePane").hidden = true;
+        $("defensePane").hidden = false;
+        $("probeText").textContent = probe.text;
+        addMessage("teammate", `${speakerName()} · Interview Lead`, probe.text, probe.audio, "alert");
+      } else {
+        $("continueUngraded").hidden = false;
+      }
+      return;
+    }
+
     if (!r.solved) {
       wrong++;
       incidentWrong++;
@@ -675,6 +722,7 @@ $("apply").onclick = async () => {
       return;
     }
 
+    gradedCount++;
     if (r.state) {
       applyServerState(r.state);
     } else {
@@ -691,7 +739,7 @@ $("apply").onclick = async () => {
     updateHud();
     const skillId = isCustomRun ? `custom_${customTopic.toLowerCase().replace(/[^a-z0-9]+/g, "_")}` : (SCENARIO_IDS[level] || String(level));
     const skillLabel = isCustomRun ? customTopic : (CORE_SKILLS[level]?.label || currentTitle);
-    await recordMastery(skillId, skillLabel, incidentWrong === 0 && hints === 0, gained);
+    await recordMastery(skillId, skillLabel, incidentWrong === 0 && hints === 0, gained, true);
     const note = `Mitigated (+${gained} pts).` + (r.feedback ? ` ${r.feedback}` : "");
 
     if ($("interviewMode").checked) {
@@ -699,6 +747,7 @@ $("apply").onclick = async () => {
       const probe = await post("/interview", {
         phase: "probe",
         level,
+        session_id: sessionId,
         fix: selectedFix,
         reason: $("reason").value,
         lang: $("lang").value,
@@ -721,19 +770,43 @@ $("apply").onclick = async () => {
   }
 };
 
+$("continueUngraded").onclick = async () => {
+  if (busy) return;
+  $("continueUngraded").hidden = true;
+  await advanceAfterSolve(pendingUngradedNote || "Continued ungraded (+0 pts).");
+};
+
+$("continueDefenseUngraded").onclick = async () => {
+  if (busy) return;
+  $("continueDefenseUngraded").hidden = true;
+  await advanceAfterSolve("Interview defense ungraded (+0 bonus).");
+};
+
 $("submitDefense").onclick = async () => {
   const defense = $("defenseInput").value.trim();
   if (!defense || busy) return setResult("Speak or type your rollout defense first.", "err");
   setBusy(true);
   $("submitDefense").textContent = "Grading...";
+  $("continueDefenseUngraded").hidden = true;
   try {
     const g = await post("/interview", {
       phase: "grade",
       level,
+      session_id: sessionId,
       fix: selectedFix,
       defense,
       lang: $("lang").value,
     });
+    if (g.ungraded) {
+      ungradedInterviewCount++;
+      logTimeline("Interview defense: Ungraded");
+      addMessage("you", "You · Defense", defense);
+      const selfCheck = g.self_check ? ` Self-check: ${g.self_check}` : "";
+      if (g.self_check) interviewFeedbacks.push(`Self-check: ${g.self_check}`);
+      setResult(`Interview Ungraded (+0 bonus, AI interviewer unavailable).${selfCheck}`, "warn");
+      $("continueDefenseUngraded").hidden = false;
+      return;
+    }
     if (g.rubric) rubrics.push(g.rubric);
     if (g.feedback) interviewFeedbacks.push(g.feedback);
     score += g.bonus || 0;
@@ -781,8 +854,8 @@ $("copyReport").onclick = async () => {
 $("restart").onclick = () => {
   sessionId = createSessionId();
   isCustomRun = false; customTopic = "";
-  level = 0; wrong = 0; totalHints = 0; score = 0; rubrics = [];
-  timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
+  level = 0; wrong = 0; totalHints = 0; score = 0; gradedCount = 0; ungradedCount = 0; ungradedInterviewCount = 0;
+  rubrics = []; timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
   setResult("");
   loadBuiltIn(0, true);
 };

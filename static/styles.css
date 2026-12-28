@@ -510,6 +510,7 @@
   }
   .feedback-banner:empty { display: none; }
   .feedback-banner.ok { border-color: rgba(48, 209, 88, 0.45); color: var(--green); }
+  .feedback-banner.warn { border-color: rgba(255, 178, 36, 0.45); color: var(--amber); }
   .feedback-banner.err { border-color: rgba(255, 69, 58, 0.45); color: var(--red); }
 
   /* Right: AI Teammate Voice Bridge */

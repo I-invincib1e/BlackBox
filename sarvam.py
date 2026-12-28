@@ -60,6 +60,8 @@ _SCENARIO_SCHEMA = {
                 },
                 "fixes": {"type": "array", "items": {"type": "string"}},
                 "answer": {"type": "integer"},
+                "self_check": {"type": "string"},
+                "defense_check": {"type": "string"},
                 "hints": {"type": "array", "items": {"type": "string"}},
                 "keywords": {"type": "array", "items": {"type": "string"}},
                 "keyterms": {"type": "array", "items": {"type": "string"}},
@@ -72,6 +74,8 @@ _SCENARIO_SCHEMA = {
                 "evidence",
                 "fixes",
                 "answer",
+                "self_check",
+                "defense_check",
                 "hints",
                 "keywords",
                 "keyterms",
@@ -209,7 +213,9 @@ def generate_scenario(topic, seniority="Senior"):
         "- 'evidence.logs': 3 compact timestamped log lines showing the symptom (single string separated by \\n).\n"
         "- 'evidence.metrics': 1 line with pipe-separated metrics (CPU, latency, queue/error rate, etc.).\n"
         "- 'evidence.code': 5-8 lines of concise code or config showing the exact subtle bug.\n"
-        "- 'fixes': array of exactly 4 short plausible fix choices; 'answer' is the 0-3 index of the one true fix.\n"
+        "- 'fixes': array of exactly 4 short plausible fix choices similar in length and detail (35-50 chars each, no parenthetical hints); 'answer' is the 0-3 index of the one true fix.\n"
+        "- 'self_check': 1 concise sentence explaining the exact root cause shown in telemetry.\n"
+        "- 'defense_check': 1 concise sentence explaining safe rollout validation, metrics to monitor, and rollback trigger.\n"
         "- 'hints': 1 concise hint guiding toward the evidence without giving away the answer.\n"
         "- 'keywords': 5 lowercase root-cause words.\n"
         "- 'keyterms': 6 short technical identifiers from logs/code for speech recognition.\n"
@@ -484,6 +490,8 @@ def interview_grade(scenario, fix_text, defense, language="English"):
     }
     bonus = 250 if data["passed"] else 0
     return {
+        "status": "passed" if data["passed"] else "rejected",
+        "ungraded": False,
         "passed": data["passed"],
         "bonus": bonus,
         "rubric": rubric,

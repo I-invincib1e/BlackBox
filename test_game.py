@@ -65,23 +65,36 @@ class GameTest(unittest.TestCase):
 
     def test_needs_fix_and_reason(self):
         self.assertFalse(game.check(0, 1, "no idea")["solved"])
-        self.assertTrue(game.check(0, 1, "the connection is never returned")["solved"])
+        res_ungraded = game.check(0, 1, "the connection is never returned")
+        self.assertTrue(res_ungraded["right"])
+        self.assertFalse(res_ungraded["solved"])
+        self.assertEqual(res_ungraded["status"], "ungraded")
+        self.assertEqual(res_ungraded["bonus"], 0)
+        self.assertTrue(res_ungraded["self_check"])
+        pass_judge = lambda s, f, r: {"explained": True, "feedback": "Accurate."}
+        self.assertTrue(game.check(0, 1, "the connection is never returned", judge=pass_judge)["solved"])
 
     def test_no_hints_on_last_level(self):
         last = len(game.SCENARIOS) - 1
         self.assertIsNone(game.hint(last, 0))
 
-    def test_all_scenarios_valid_and_solvable(self):
+    def test_all_scenarios_valid_and_solvable_and_balanced(self):
         self.assertEqual(len(game.SCENARIOS), 5)
+        pass_judge = lambda s, f, r: {"explained": True, "feedback": "Valid root cause."}
         for idx, s in enumerate(game.SCENARIOS):
             pub = game.public(idx)
             self.assertNotIn("answer", pub)
             self.assertNotIn("keywords", pub)
             self.assertEqual(set(s["evidence"].keys()), set(game.EVIDENCE_KINDS))
+            self.assertEqual(len(s["fixes"]), 4)
+            lengths = [len(opt) for opt in s["fixes"]]
+            self.assertLess(max(lengths) / min(lengths), 1.35, f"Unbalanced fix lengths on {s['id']}: {lengths}")
             self.assertTrue(0 <= s["answer"] < len(s["fixes"]))
             self.assertTrue(s["keywords"])
-            res = game.check(idx, s["answer"], " ".join(s["keywords"]))
-            self.assertTrue(res["solved"], f"Scenario {s['id']} should solve with keywords")
+            self.assertTrue(game.self_check_text(s))
+            self.assertTrue(game.defense_check_text(s))
+            res = game.check(idx, s["answer"], "Detailed outage root cause observed in logs", judge=pass_judge)
+            self.assertTrue(res["solved"], f"Scenario {s['id']} should solve with LLM judge")
             terms = game.stt_keyterms(idx)
             self.assertTrue(1 <= len(terms) <= 50)
             self.assertTrue(all(len(t) <= 64 for t in terms))
@@ -100,9 +113,9 @@ class GameTest(unittest.TestCase):
         self.assertFalse(res["solved"])
         self.assertEqual(res["judge"], "none")
 
-    def test_llm_judge_verdict_and_fallback(self):
+    def test_llm_judge_verdict_and_ungraded_fallback(self):
         reject = lambda s, f, r: {"explained": False, "feedback": "Mention empty carts."}
-        res = game.check(0, 1, "pool issue", judge=reject)
+        res = game.check(0, 1, "pool connection leaks slowly", judge=reject)
         self.assertTrue(res["right"])
         self.assertFalse(res["solved"])
         self.assertEqual(res["judge"], "llm")
@@ -112,17 +125,66 @@ class GameTest(unittest.TestCase):
             raise RuntimeError("API down")
 
         fallback = game.check(0, 1, "the connection is never returned", judge=failing_judge)
-        self.assertTrue(fallback["solved"])
-        self.assertEqual(fallback["judge"], "keyword")
+        self.assertTrue(fallback["right"])
+        self.assertFalse(fallback["explained"])
+        self.assertFalse(fallback["solved"])
+        self.assertTrue(fallback["ungraded"])
+        self.assertEqual(fallback["status"], "ungraded")
+        self.assertEqual(fallback["judge"], "ungraded")
+        self.assertEqual(fallback["bonus"], 0)
+        self.assertTrue(fallback["self_check"])
 
-    def test_weak_and_dismissive_explanations_rejected(self):
-        for weak in ("The pool is fine.", "pool", "Database looks healthy", "No leak here"):
-            res = game.check(0, 1, weak)
-            self.assertTrue(res["right"])
-            self.assertFalse(res["explained"], f"Expected rejection for: {weak!r}")
-            self.assertFalse(res["solved"], f"Expected unsolved for: {weak!r}")
-        ok_res = game.check(0, 1, "zero cart checkout leaks connection back to pool")
-        self.assertTrue(ok_res["solved"])
+    def test_fair_interviewer_ungraded_when_unavailable(self):
+        res_off = game.check_interview_defense(0, 1, "Canary deploy with alerts and rollback on error spike")
+        self.assertEqual(res_off["status"], "ungraded")
+        self.assertTrue(res_off["ungraded"])
+        self.assertFalse(res_off["passed"])
+        self.assertEqual(res_off["bonus"], 0)
+        self.assertIsNone(res_off["rubric"])
+        self.assertTrue(res_off["self_check"])
+
+        def failing_grader(*args):
+            raise RuntimeError("Interviewer down")
+
+        res_err = game.check_interview_defense(0, 1, "Canary deploy with rollback metric trigger", grader=failing_grader)
+        self.assertEqual(res_err["status"], "ungraded")
+        self.assertTrue(res_err["ungraded"])
+        self.assertFalse(res_err["passed"])
+        self.assertEqual(res_err["bonus"], 0)
+
+    def test_adversarial_and_negated_answers_never_pass(self):
+        permissive_judge = lambda s, f, r: {"explained": True, "feedback": "mock ok"}
+        permissive_grader = lambda s, f, d: {"passed": True, "bonus": 250, "rubric": {"diagnosis": 5, "production_safety": 5, "communication": 5}, "feedback": "mock ok"}
+
+        for bad_reason in ("The pool is never exhausted", "db never", "The pool is fine.", "No leak here"):
+            self.assertFalse(game.explain_fallback(0, bad_reason)[0], f"Fallback helper must reject: {bad_reason!r}")
+            off = game.check(0, 1, bad_reason)
+            self.assertFalse(off["solved"], f"Offline check must not pass: {bad_reason!r}")
+            self.assertEqual(off["bonus"], 0)
+            on = game.check(0, 1, bad_reason, judge=permissive_judge)
+            self.assertFalse(on["solved"], f"Preflight must block before LLM: {bad_reason!r}")
+
+        bad_defense = "I will never monitor anything or rollback"
+        self.assertFalse(game.validate_defense_syntax(bad_defense)[0])
+        off_def = game.check_interview_defense(0, 1, bad_defense)
+        self.assertFalse(off_def["passed"])
+        self.assertEqual(off_def["bonus"], 0)
+        on_def = game.check_interview_defense(0, 1, bad_defense, grader=permissive_grader)
+        self.assertFalse(on_def["passed"])
+        self.assertEqual(on_def["bonus"], 0)
+
+    def test_fix_options_shuffled_and_mapped_per_session(self):
+        orders = set()
+        for idx in range(20):
+            sid = f"shuf_{idx}"
+            game.init_session(0, session_id=sid)
+            pub = game.public(0, session_id=sid)
+            orders.add(tuple(pub["fixes"]))
+            self.assertEqual(set(pub["fixes"]), set(game.SCENARIOS[0]["fixes"]))
+            right_label = game.SCENARIOS[0]["fixes"][game.SCENARIOS[0]["answer"]]
+            presented_ans = pub["fixes"].index(right_label)
+            self.assertEqual(game.resolve_fix_index(0, presented_ans, session_id=sid), game.SCENARIOS[0]["answer"])
+        self.assertGreater(len(orders), 1)
 
     def test_custom_scenario_persists_across_memory_reset(self):
         sid, _ = game.register_scenario({
@@ -391,7 +453,10 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(body)["hints_left"], 1)
 
-            status, body = self._request("/fix", {"level": 0, "fix": 3, "reason": "raising pool"})
+            pool_idx = data["fixes"].index("Expand DB pool max connections from 10 to 100")
+            right_idx = data["fixes"].index("Return DB connection in try/finally block")
+
+            status, body = self._request("/fix", {"level": 0, "fix": pool_idx, "reason": "raising pool"})
             self.assertEqual(status, 200)
             bad_res = json.loads(body)
             self.assertFalse(bad_res["solved"])
@@ -399,21 +464,31 @@ class ServerTest(unittest.TestCase):
             self.assertIn("PostgresFATAL", bad_res["consequence"]["log"])
             self.assertEqual(bad_res["consequence"]["health_delta"], -15)
 
-            status, body = self._request("/fix", {"level": 0, "fix": 1, "reason": "connection never returned"})
+            status, body = self._request("/fix", {"level": 0, "fix": right_idx, "reason": "connection never returned on empty cart"})
             self.assertEqual(status, 200)
-            self.assertTrue(json.loads(body)["solved"])
+            fix_res = json.loads(body)
+            self.assertTrue(fix_res["right"])
+            self.assertFalse(fix_res["solved"])
+            self.assertTrue(fix_res["ungraded"])
+            self.assertEqual(fix_res["status"], "ungraded")
+            self.assertEqual(fix_res["bonus"], 0)
+            self.assertTrue(fix_res["self_check"])
 
             status, body = self._request("/exec", {"level": 0, "command": "git log -n 3"})
             self.assertEqual(status, 200)
             self.assertIn("checkout-api", json.loads(body)["output"])
 
-            status, body = self._request("/interview", {"phase": "probe", "level": 0, "fix": 1, "reason": "pool leak"})
+            status, body = self._request("/interview", {"phase": "probe", "level": 0, "fix": right_idx, "reason": "pool leak"})
             self.assertEqual(status, 200)
             self.assertIn("roll back", json.loads(body)["text"])
 
-            status, body = self._request("/interview", {"phase": "grade", "level": 0, "fix": 1, "defense": "Deploy canary and monitor latency alerts for rollback"})
+            status, body = self._request("/interview", {"phase": "grade", "level": 0, "fix": right_idx, "defense": "Deploy canary and monitor latency alerts for rollback"})
             self.assertEqual(status, 200)
-            self.assertTrue(json.loads(body)["passed"])
+            int_res = json.loads(body)
+            self.assertFalse(int_res["passed"])
+            self.assertEqual(int_res["bonus"], 0)
+            self.assertEqual(int_res["status"], "ungraded")
+            self.assertTrue(int_res["self_check"])
 
             status, _ = self._request("/generate", {"topic": "Redis stampede"})
             self.assertEqual(status, 503)
@@ -499,9 +574,11 @@ class ServerTest(unittest.TestCase):
             self.assertTrue(gen_data["custom"])
             self.assertNotIn("answer", gen_data)
             sid = gen_data["level"]
+            wrong_gen_idx = gen_data["fixes"].index("Restart node")
+            right_gen_idx = gen_data["fixes"].index("Increase memory limit")
 
             with mock.patch("sarvam.fix_consequence", return_value={"log": "ERROR still crashing", "metrics": "Restarts: 19", "reaction": "Restarting node didn't stop the OOM!", "health_delta": -15, "error_delta": 14}) as m_cons:
-                status, body = self._request("/fix", {"level": sid, "fix": 1, "reason": "restart", "session_id": "s_gen"})
+                status, body = self._request("/fix", {"level": sid, "fix": wrong_gen_idx, "reason": "restarted the worker", "session_id": "s_gen"})
             self.assertEqual(status, 200)
             cons_res = json.loads(body)
             self.assertFalse(cons_res["right"])
@@ -520,12 +597,12 @@ class ServerTest(unittest.TestCase):
 
             with mock.patch("sarvam.interview_probe", return_value="How do you set requests vs limits safely?"):
                 with mock.patch("sarvam.speak", return_value="QVVESQ=="):
-                    status, body = self._request("/interview", {"phase": "probe", "level": sid, "fix": 0, "reason": "OOM"})
+                    status, body = self._request("/interview", {"phase": "probe", "level": sid, "fix": right_gen_idx, "reason": "OOM limits exceeded", "session_id": "s_gen"})
             self.assertEqual(status, 200)
             self.assertIn("limits", json.loads(body)["text"])
 
             with mock.patch("sarvam.interview_grade", return_value={"passed": True, "bonus": 250, "rubric": {"diagnosis": 5, "production_safety": 5, "communication": 4}, "feedback": "Great rollout plan."}):
-                status, body = self._request("/interview", {"phase": "grade", "level": sid, "fix": 0, "defense": "Set requests=limits and canary rollout"})
+                status, body = self._request("/interview", {"phase": "grade", "level": sid, "fix": right_gen_idx, "defense": "Set requests=limits and canary rollout", "session_id": "s_gen"})
             self.assertEqual(status, 200)
             self.assertTrue(json.loads(body)["passed"])
 
@@ -592,12 +669,15 @@ class ServerTest(unittest.TestCase):
                 keyterms=game.stt_keyterms(0),
             )
 
-    def test_authoritative_state_unified_in_offline_mode(self):
+    def test_authoritative_state_unified_and_ungraded_offline(self):
         with mock.patch.dict(os.environ, {"SARVAM_API_KEY": ""}, clear=False):
-            status, _ = self._request("/start", {"level": 0, "lang": "en-IN", "session_id": "sess_sync"})
+            status, start_body = self._request("/start", {"level": 0, "lang": "en-IN", "session_id": "sess_sync"})
             self.assertEqual(status, 200)
+            start_json = json.loads(start_body)
+            pool_100_idx = start_json["fixes"].index("Expand DB pool max connections from 10 to 100")
+            right_idx = start_json["fixes"].index("Return DB connection in try/finally block")
 
-            status, wrong_body = self._request("/fix", {"level": 0, "fix": 3, "reason": "increase pool to 100", "session_id": "sess_sync"})
+            status, wrong_body = self._request("/fix", {"level": 0, "fix": pool_100_idx, "reason": "increase pool to 100", "session_id": "sess_sync"})
             self.assertEqual(status, 200)
             wrong_json = json.loads(wrong_body)
             self.assertFalse(wrong_json["right"])
@@ -622,12 +702,37 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(tick_body)["state"]["health"], 27)
 
-            status, weak_body = self._request("/fix", {"level": 0, "fix": 1, "reason": "The pool is fine.", "session_id": "sess_sync"})
+            for bad in ("The pool is fine.", "The pool is never exhausted", "db never"):
+                status, bad_body = self._request("/fix", {"level": 0, "fix": right_idx, "reason": bad, "session_id": "sess_sync"})
+                self.assertEqual(status, 200)
+                bad_json = json.loads(bad_body)
+                self.assertTrue(bad_json["right"])
+                self.assertFalse(bad_json["explained"])
+                self.assertFalse(bad_json["solved"])
+                self.assertEqual(bad_json["bonus"], 0)
+
+            status, ungraded_body = self._request(
+                "/fix",
+                {"level": 0, "fix": right_idx, "reason": "Empty carts skip returning connection so pool leaks.", "session_id": "sess_sync"},
+            )
             self.assertEqual(status, 200)
-            weak_json = json.loads(weak_body)
-            self.assertTrue(weak_json["right"])
-            self.assertFalse(weak_json["explained"])
-            self.assertFalse(weak_json["solved"])
+            ug_json = json.loads(ungraded_body)
+            self.assertEqual(ug_json["status"], "ungraded")
+            self.assertTrue(ug_json["ungraded"])
+            self.assertFalse(ug_json["solved"])
+            self.assertEqual(ug_json["bonus"], 0)
+            self.assertTrue(ug_json["self_check"])
+
+            status, int_body = self._request(
+                "/interview",
+                {"phase": "grade", "level": 0, "fix": right_idx, "defense": "I will never monitor anything or rollback", "session_id": "sess_sync"},
+            )
+            self.assertEqual(status, 200)
+            int_json = json.loads(int_body)
+            self.assertFalse(int_json["passed"])
+            self.assertEqual(int_json["bonus"], 0)
+            self.assertEqual(int_json["status"], "ungraded")
+            self.assertTrue(int_json["self_check"])
 
     def test_history_endpoints_and_static_modules(self):
         for rel in ("/static/app.js", "/static/js/api.js", "/static/js/voice.js", "/static/js/history.js", "/static/js/terminal.js"):

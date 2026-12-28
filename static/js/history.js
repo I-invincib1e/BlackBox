@@ -45,12 +45,13 @@ export async function syncHistoryFromServer() {
   renderHistoryPanel();
 }
 
-export async function recordMastery(skillId, label, clean, scoreDelta = 0) {
+export async function recordMastery(skillId, label, clean, scoreDelta = 0, solved = true) {
   const m = loadStore(MASTERY_KEY, {});
-  const cur = m[skillId] || { label, attempts: 0, clean: 0 };
+  const cur = m[skillId] || { label, attempts: 0, passes: 0, clean: 0 };
   cur.label = label;
   cur.attempts += 1;
-  if (clean) cur.clean += 1;
+  if (solved) cur.passes = (cur.passes || 0) + 1;
+  if (solved && clean) cur.clean += 1;
   m[skillId] = cur;
   saveStore(MASTERY_KEY, m);
   try {
@@ -59,11 +60,11 @@ export async function recordMastery(skillId, label, clean, scoreDelta = 0) {
       mastery_only: true,
       category: skillId,
       categoryLabel: label,
-      score: scoreDelta,
-      solved: 1,
+      score: solved ? scoreDelta : 0,
+      solved: solved ? 1 : 0,
       hints: clean ? 0 : 1,
       wrong: 0,
-      breakdown: [{ id: skillId, label, solved: true, clean, score: scoreDelta }],
+      breakdown: [{ id: skillId, label, solved, clean: solved && clean, score: solved ? scoreDelta : 0 }],
     });
     if (res.mastery) saveStore(MASTERY_KEY, res.mastery);
   } catch {
