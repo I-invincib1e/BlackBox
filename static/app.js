@@ -1,4 +1,5 @@
 import { $, createSessionId, getJson, post } from "./js/api.js";
+import { createGuide } from "./js/guide.js";
 import {
   CORE_SKILLS,
   SCENARIO_IDS,
@@ -25,6 +26,7 @@ let sessionId = createSessionId();
 let level = 0, isCustomRun = false, customTopic = "", total = 5;
 let hints = 0, hintsLeft = 0, totalHints = 0, wrong = 0, incidentWrong = 0, score = 0;
 let gradedCount = 0, ungradedCount = 0, ungradedInterviewCount = 0, pendingUngradedNote = "";
+let isGuidedRun = false, inDefensePhase = false;
 let selectedFix = 0, seen = new Set(), history = [], shellLog = [], rubrics = [];
 let currentKind = "", currentText = "", translatedText = "", showingTranslation = false, currentCallText = "";
 let serviceHealth = 48, errorRate = 62, currentTitle = "";
@@ -162,9 +164,46 @@ function updateHintControls() {
   }
 }
 
+function setPaneMobile(targetPane, termMode = null) {
+  setFocusMode(null);
+  document.querySelectorAll(".mobile-tabs [data-pane]").forEach(b => {
+    const matchPane = b.dataset.pane === targetPane;
+    const matchTerm = !b.dataset.termMode || b.dataset.termMode === (termMode || ($("shellSection").hidden ? "fix" : "shell"));
+    b.setAttribute("aria-pressed", String(matchPane && matchTerm));
+  });
+  ["paneTelemetry", "paneTerminal", "paneBridge"].forEach(id => {
+    $(id).classList.toggle("collapsed", id !== targetPane);
+  });
+}
+
+function setTermMode(mode = "fix") {
+  const isShell = mode === "shell";
+  $("shellSection").hidden = !isShell;
+  $("solvePane").hidden = isShell || inDefensePhase;
+  $("defensePane").hidden = isShell || !inDefensePhase;
+  $("termModeFix").setAttribute("aria-pressed", String(!isShell));
+  $("termModeShell").setAttribute("aria-pressed", String(isShell));
+  if (!$("paneTerminal").classList.contains("collapsed")) {
+    setPaneMobile("paneTerminal", mode);
+  }
+}
+
+const guide = createGuide({
+  onSwitchPane: pane => setPaneMobile(pane, pane === "paneTerminal" ? ($("shellSection").hidden ? "fix" : "shell") : null),
+  onSwitchTermMode: mode => setTermMode(mode),
+  onInspectLogs: () => document.querySelector('[data-k="logs"]')?.click(),
+  onSelectPool100: () => {
+    const cards = [...$("fixList").children];
+    const targetIdx = cards.findIndex(el => el.textContent.includes("10 to 100"));
+    if (targetIdx >= 0) cards[targetIdx].click();
+  },
+  onRunTop: () => runShellCommand("top -b -n 1"),
+});
+
 function setBusy(state) {
   busy = state;
   $("start").disabled = state;
+  $("startGuided").disabled = state;
   $("genBtn").disabled = state;
   $("apply").disabled = state;
   $("continueUngraded").disabled = state;
@@ -180,6 +219,7 @@ function enterIncidentUI(s, playCallAudio = true) {
   level = s.level;
   hints = 0;
   incidentWrong = 0;
+  inDefensePhase = false;
   pendingUngradedNote = "";
   hintsLeft = s.hints_left;
   seen.clear();
@@ -199,8 +239,8 @@ function enterIncidentUI(s, playCallAudio = true) {
   $("debrief").hidden = true;
   $("callModal").hidden = true;
   $("game").hidden = false;
-  $("solvePane").hidden = false;
-  $("defensePane").hidden = true;
+  setTermMode("fix");
+  setPaneMobile("paneTelemetry");
   $("continueUngraded").hidden = true;
   $("continueDefenseUngraded").hidden = true;
   $("sevBadge").textContent = s.severity || "SEV-1";
@@ -296,6 +336,8 @@ async function launchCustom(topic) {
   setGlobalErr("");
   sessionId = createSessionId();
   isCustomRun = true;
+  isGuidedRun = false;
+  guide.stop();
   customTopic = clean;
   wrong = 0; totalHints = 0; score = 0; gradedCount = 0; ungradedCount = 0; ungradedInterviewCount = 0;
   rubrics = []; timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
@@ -322,6 +364,8 @@ function goHome() {
   stopClock();
   stopAudio();
   pendingScenario = null;
+  isGuidedRun = false;
+  guide.stop();
   setFocusMode(null);
   $("callModal").hidden = true;
   $("game").hidden = true;
@@ -347,7 +391,7 @@ async function showDebrief() {
   updateHud(isCustomRun ? 1 : total);
   const elapsed = elapsedSec();
   const resolvedCount = gradedCount + ungradedCount;
-  const totalCount = isCustomRun ? 1 : total;
+  const totalCount = isCustomRun || isGuidedRun ? 1 : total;
   const grade = gradedCount === 0 ? "Ungraded" : (wrong === 0 && totalHints <= 2 && ungradedCount === 0 ? "S" : wrong <= 2 ? "A" : "B");
   const avgRubric = computeAvgRubric();
 
@@ -358,9 +402,9 @@ async function showDebrief() {
   await recordCompletedRun({
     id: Date.now(),
     ts: Date.now(),
-    mode: avgRubric ? "interview" : (isCustomRun ? "custom" : "shift"),
-    category: isCustomRun ? customCat : "shift",
-    topic: isCustomRun ? customTopic : "5-Incident Shift",
+    mode: isGuidedRun ? "guided" : (avgRubric ? "interview" : (isCustomRun ? "custom" : "shift")),
+    category: isCustomRun ? customCat : (isGuidedRun ? "guided" : "shift"),
+    topic: isCustomRun ? customTopic : (isGuidedRun ? "Guided First Incident" : "5-Incident Shift"),
     grade,
     score,
     elapsed_s: elapsed,
@@ -376,21 +420,23 @@ async function showDebrief() {
   $("debrief").hidden = false;
   $("beacon").className = "state-dot recovered";
   $("debriefEyebrow").textContent = gradedCount === 0
-    ? "Postmortem · Shift Complete (Ungraded)"
-    : (isCustomRun ? `Postmortem · ${customTopic}` : "Postmortem · 5-Incident Shift Complete");
-  $("debriefHeading").textContent = avgRubric ? "Engineering & Interview Report" : "Engineering Postmortem Report";
+    ? "Postmortem · Complete (Ungraded)"
+    : (isGuidedRun ? "Postmortem · Guided First Incident Complete" : (isCustomRun ? `Postmortem · ${customTopic}` : "Postmortem · 5-Incident Shift Complete"));
+  $("debriefHeading").textContent = "Engineering Postmortem Report";
   $("finalGrade").textContent = grade;
   $("finalScore").textContent = String(score);
   $("finalTime").textContent = fmtTime(elapsed);
   $("finalRatio").textContent = `${totalHints} / ${wrong}`;
 
   if (avgRubric) {
+    $("readinessEmpty").hidden = true;
     $("rubricGrid").hidden = false;
     $("readinessVerdict").textContent = avgRubric.verdict;
     $("rubricDiag").textContent = `${avgRubric.diagnosis}/5`;
     $("rubricSafe").textContent = `${avgRubric.production_safety}/5`;
     $("rubricComm").textContent = `${avgRubric.communication}/5`;
   } else if (ungradedInterviewCount > 0) {
+    $("readinessEmpty").hidden = true;
     $("rubricGrid").hidden = false;
     $("readinessVerdict").textContent = "Ungraded";
     $("rubricDiag").textContent = "—";
@@ -398,6 +444,7 @@ async function showDebrief() {
     $("rubricComm").textContent = "—";
   } else {
     $("rubricGrid").hidden = true;
+    $("readinessEmpty").hidden = false;
   }
 
   $("reportTimeline").replaceChildren(
@@ -468,10 +515,22 @@ async function showDebrief() {
 
 $("start").onclick = () => {
   sessionId = createSessionId();
-  isCustomRun = false; customTopic = "";
+  isCustomRun = false; isGuidedRun = false; customTopic = "";
+  guide.stop();
   level = 0; wrong = 0; totalHints = 0; score = 0; gradedCount = 0; ungradedCount = 0; ungradedInterviewCount = 0;
   rubrics = []; timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
   setResult("");
+  loadBuiltIn(0, true);
+};
+
+$("startGuided").onclick = () => {
+  sessionId = createSessionId();
+  isCustomRun = false; isGuidedRun = true; customTopic = "";
+  $("interviewMode").checked = true;
+  level = 0; wrong = 0; totalHints = 0; score = 0; gradedCount = 0; ungradedCount = 0; ungradedInterviewCount = 0;
+  rubrics = []; timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
+  setResult("");
+  guide.start();
   loadBuiltIn(0, true);
 };
 
@@ -481,6 +540,7 @@ $("acceptCall").onclick = () => {
   pendingScenario = null;
   startClock();
   enterIncidentUI(s, true);
+  guide.onCallAccepted();
 };
 $("declineCall").onclick = goHome;
 
@@ -495,15 +555,15 @@ $("replay").onclick = replayLastAudio;
 $("replayDebrief").onclick = () => playAudio(debriefAudio);
 $("expandTelemetry").onclick = () => setFocusMode("telemetry");
 $("expandTerminal").onclick = () => setFocusMode("terminal");
+$("termModeFix").onclick = () => setTermMode("fix");
+$("termModeShell").onclick = () => setTermMode("shell");
+$("coachAction").onclick = () => guide.onActionClick();
+$("skipCoach").onclick = () => { isGuidedRun = false; guide.stop(); };
 
 document.querySelectorAll("[data-pane]").forEach(btn => {
   btn.onclick = () => {
-    setFocusMode(null);
-    const target = btn.dataset.pane;
-    document.querySelectorAll("[data-pane]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.pane === target)));
-    ["paneTelemetry", "paneTerminal", "paneBridge"].forEach(id => {
-      $(id).classList.toggle("collapsed", id !== target);
-    });
+    if (btn.dataset.termMode) setTermMode(btn.dataset.termMode);
+    setPaneMobile(btn.dataset.pane, btn.dataset.termMode || null);
   };
 });
 
@@ -523,6 +583,8 @@ document.querySelectorAll("[data-k]").forEach(btn => {
       showingTranslation = false;
       updateTranslateBtn();
       renderLinesInto($("out"), r.text, kind);
+      guide.onEvidenceOpened();
+      if (kind === "metrics") guide.onShellOrMetricsAfterConsequence();
     } catch (err) {
       setResult(err.message, "err");
     }
@@ -542,6 +604,7 @@ async function runShellCommand(cmd) {
     seen.add("shell");
     logTimeline(`CLI: ${r.command}`);
     renderLinesInto($("shellOut"), shellText(shellLog), "shell");
+    if (clean.toLowerCase().includes("top")) guide.onShellOrMetricsAfterConsequence();
   } catch (err) {
     setResult(err.message || "Shell command failed.", "err");
   } finally {
@@ -639,7 +702,10 @@ $("hint").onclick = async () => {
 };
 
 async function advanceAfterSolve(note) {
-  if (isCustomRun) {
+  if (isCustomRun || isGuidedRun) {
+    const wasGuided = isGuidedRun;
+    isGuidedRun = false;
+    if (wasGuided) guide.stop();
     await showDebrief();
     return;
   }
@@ -687,10 +753,11 @@ $("apply").onclick = async () => {
           lang: $("lang").value,
           speaker: $("speaker").value,
         });
-        $("solvePane").hidden = true;
-        $("defensePane").hidden = false;
+        inDefensePhase = true;
+        setTermMode("fix");
         $("probeText").textContent = probe.text;
         addMessage("teammate", `${speakerName()} · Interview Lead`, probe.text, probe.audio, "alert");
+        guide.onRightFixAccepted();
       } else {
         $("continueUngraded").hidden = false;
       }
@@ -716,6 +783,7 @@ $("apply").onclick = async () => {
           history.push({ role: "assistant", content: c.reaction });
         }
         setResult(c?.reaction || "Deploy worsened production state.", "err");
+        guide.onWrongFixDeployed();
       } else {
         setResult(r.feedback ? `Right fix — ${r.feedback}` : "Right fix. Explain the root cause clearly.", "err");
       }
@@ -753,11 +821,12 @@ $("apply").onclick = async () => {
         lang: $("lang").value,
         speaker: $("speaker").value,
       });
-      $("solvePane").hidden = true;
-      $("defensePane").hidden = false;
+      inDefensePhase = true;
+      setTermMode("fix");
       $("probeText").textContent = probe.text;
       addMessage("teammate", `${speakerName()} · Interview Lead`, probe.text, probe.audio, "alert");
       setResult("Answer the rollout defense question below.", "ok");
+      guide.onRightFixAccepted();
       return;
     }
     await advanceAfterSolve(note);
@@ -853,7 +922,8 @@ $("copyReport").onclick = async () => {
 
 $("restart").onclick = () => {
   sessionId = createSessionId();
-  isCustomRun = false; customTopic = "";
+  isCustomRun = false; isGuidedRun = false; customTopic = "";
+  guide.stop();
   level = 0; wrong = 0; totalHints = 0; score = 0; gradedCount = 0; ungradedCount = 0; ungradedInterviewCount = 0;
   rubrics = []; timelineEvents = []; decisionLog = []; interviewFeedbacks = [];
   setResult("");

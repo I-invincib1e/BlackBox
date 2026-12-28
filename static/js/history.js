@@ -136,7 +136,7 @@ export function renderHistoryPanel() {
   const totalClean = masteryEntries.reduce((s, e) => s + (e.clean || 0), 0);
   $("kpiClean").textContent = totalAttempts ? `${Math.round((totalClean / totalAttempts) * 100)}%` : "0%";
   const latestWithVerdict = runs.find(r => r.verdict);
-  $("kpiReadiness").textContent = latestWithVerdict ? latestWithVerdict.verdict : "—";
+  $("kpiReadiness").textContent = latestWithVerdict ? latestWithVerdict.verdict : "Not Assessed";
 
   const extraSkills = Object.entries(mastery)
     .filter(([id]) => !CORE_SKILLS.some(c => c.id === id))
@@ -168,11 +168,13 @@ export function renderHistoryPanel() {
     return;
   }
 
+  const wrap = document.createElement("div");
+  wrap.className = "table-scroll";
   const tbl = document.createElement("table");
   tbl.className = "data-table";
   const thead = document.createElement("thead");
   const hr = document.createElement("tr");
-  ["Time", "Scenario", "Grade", "Score", "Duration", "Fails", "Readiness"].forEach(h => {
+  ["Time", "Scenario", "Incident Grade", "Score", "Duration", "Fails", "Interview Readiness"].forEach(h => {
     const th = document.createElement("th");
     th.textContent = h;
     hr.appendChild(th);
@@ -186,7 +188,7 @@ export function renderHistoryPanel() {
     const topicText = r.topic || r.title || "Incident";
     const gradeText = r.grade || r.categoryLabel || "—";
     const dur = typeof r.elapsed_s === "number" ? r.elapsed_s : Number(r.elapsed || 0);
-    [when, topicText, gradeText, String(r.score), fmtTime(dur), String(r.wrong), r.verdict || "—"].forEach(v => {
+    [when, topicText, gradeText, String(r.score), fmtTime(dur), String(r.wrong), r.verdict || "Not Assessed"].forEach(v => {
       const td = document.createElement("td");
       td.textContent = v;
       tr.appendChild(td);
@@ -194,5 +196,6 @@ export function renderHistoryPanel() {
     tbody.appendChild(tr);
   });
   tbl.append(thead, tbody);
-  body.replaceChildren(tbl);
+  wrap.appendChild(tbl);
+  body.replaceChildren(wrap);
 }

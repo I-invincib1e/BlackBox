@@ -423,6 +423,9 @@ class ServerTest(unittest.TestCase):
         self.assertIn(b"BlackBox", html)
         self.assertIn(b"/static/styles.css", html)
         self.assertIn(b"/static/app.js", html)
+        self.assertIn(b"startGuided", html)
+        self.assertIn(b"Incident Response Grade", html)
+        self.assertIn(b"Interview Readiness", html)
 
         status, css = self._request("/static/styles.css")
         self.assertEqual(status, 200)
@@ -766,7 +769,7 @@ class ServerTest(unittest.TestCase):
             self.assertTrue(int_json["self_check"])
 
     def test_history_endpoints_and_static_modules(self):
-        for rel in ("/static/app.js", "/static/js/api.js", "/static/js/voice.js", "/static/js/history.js", "/static/js/terminal.js"):
+        for rel in ("/static/app.js", "/static/js/api.js", "/static/js/voice.js", "/static/js/history.js", "/static/js/terminal.js", "/static/js/guide.js"):
             status, _ = self._request(rel)
             self.assertEqual(status, 200)
 

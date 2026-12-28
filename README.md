@@ -56,5 +56,5 @@ Includes `Dockerfile`, `Dockerfile.vercel`, `.dockerignore`, `render.yaml`, and 
 - `server.py` — host-ready HTTP server (`/`, `/health`, `/history`, `/start`, `/generate`, `/evidence`, `/tick`, `/exec`, `/hint`, `/ask`, `/translate`, `/fix`, `/interview`, `/debrief`, `/transcribe`)
 - `static/index.html` — semantic HTML shell (Mission Control, Glassmorphism Call Modal, 3-Pane Workspace with Focus Mode, Postmortem Report)
 - `static/styles.css` — Industrial Minimalist + Technical Swiss + Glassmorphism stylesheet
-- `static/app.js` + `static/js/{api,voice,terminal,history}.js` — modular vanilla ES frontend client (session sync, focus toggles, audio/mic recording, consequences & history)
+- `static/app.js` + `static/js/{api,voice,terminal,history,guide}.js` — modular vanilla ES frontend client (session sync, focus toggles, 6-step guided walkthrough, audio/mic recording, consequences & history)
 - `test_game.py` — unit & HTTP server integration tests

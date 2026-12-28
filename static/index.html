@@ -50,7 +50,8 @@
         <h1>Your first production outage shouldn't happen in production.</h1>
         <p class="hero-sub">Investigate failures, diagnose root causes and defend your decisions alongside an AI teammate. Practice in 11 languages.</p>
         <div class="hero-actions">
-          <button id="start" class="btn-primary hero-cta" type="button">Start Incident</button>
+          <button id="start" class="btn-primary hero-cta" type="button">Start Shift</button>
+          <button id="startGuided" class="btn-ai hero-cta" type="button">Guided First Incident</button>
           <label class="mode-switch">
             <input type="checkbox" id="interviewMode" style="margin:0">
             <span><strong>Interview Mode</strong> · Follow-up rollout defense</span>
@@ -95,7 +96,7 @@
         <div class="kpi"><span>Shifts Completed</span><strong id="kpiRuns">0</strong></div>
         <div class="kpi"><span>Best Score</span><strong id="kpiBest">0</strong></div>
         <div class="kpi"><span>Clean Solve Rate</span><strong id="kpiClean">0%</strong></div>
-        <div class="kpi"><span>Last Readiness</span><strong id="kpiReadiness">—</strong></div>
+        <div class="kpi"><span>Interview Readiness</span><strong id="kpiReadiness">Not Assessed</strong></div>
       </div>
       <div id="masteryList" class="mastery-row"></div>
       <div id="historyBody" class="panel" style="padding:10px 14px"></div>
@@ -117,6 +118,7 @@
         <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
       </div>
       <p id="callPreview" class="call-preview"></p>
+      <div id="callGuideHint" class="feedback-banner warn" style="margin-bottom:14px" hidden></div>
       <div class="call-actions">
         <button type="button" id="declineCall" class="btn-decline">Decline</button>
         <button type="button" id="acceptCall" class="btn-accept">Accept Call</button>
@@ -126,6 +128,17 @@
 
   <!-- SIMULATION: 3-PANE ENGINEERING WORKSPACE -->
   <section id="game" class="workspace" hidden>
+    <div id="coachBanner" class="coach-banner" hidden>
+      <div class="coach-copy">
+        <div id="coachStep" class="coach-step">Step 2 / 6</div>
+        <strong id="coachTitle">Check Telemetry</strong>
+        <span id="coachText">Open Logs or Metrics before guessing.</span>
+      </div>
+      <div class="coach-actions">
+        <button type="button" id="coachAction" class="btn-ai">Open Logs</button>
+        <button type="button" id="skipCoach">Skip Guide</button>
+      </div>
+    </div>
     <div class="status-bar">
       <div class="status-left">
         <span id="sevBadge" class="sev-badge">SEV-1</span>
@@ -148,7 +161,8 @@
 
     <div class="mobile-tabs">
       <button type="button" data-pane="paneTelemetry" aria-pressed="true">Telemetry</button>
-      <button type="button" data-pane="paneTerminal" aria-pressed="false">Terminal &amp; Fix</button>
+      <button type="button" data-pane="paneTerminal" data-term-mode="fix" aria-pressed="false">Fix</button>
+      <button type="button" data-pane="paneTerminal" data-term-mode="shell" aria-pressed="false">Shell</button>
       <button type="button" data-pane="paneBridge" aria-pressed="false">Teammate</button>
     </div>
 
@@ -173,29 +187,34 @@
         </div>
       </section>
 
-      <!-- CENTER PANE: DIAGNOSTIC TERMINAL + REMEDIATION -->
+      <!-- CENTER PANE: DIAGNOSTIC TERMINAL + REMEDIATION (FOCUSED SUB-VIEWS) -->
       <section id="paneTerminal" class="pane collapsed">
         <div class="pane-head">
-          <span class="pane-title">Diagnostic Shell &amp; Remediation</span>
+          <div class="seg-tabs">
+            <button type="button" id="termModeFix" aria-pressed="true">Fix &amp; Explain</button>
+            <button type="button" id="termModeShell" aria-pressed="false">CLI Shell</button>
+          </div>
           <div style="display:flex;align-items:center;gap:8px">
             <span id="failsCounter" style="font:500 0.72rem/1 var(--mono);color:var(--muted)">Fails: 0</span>
             <button type="button" id="expandTerminal" aria-pressed="false" style="padding:4px 9px;font-size:0.72rem">Expand</button>
           </div>
         </div>
         <div class="pane-body">
-          <div id="shellOut" class="term-box" aria-live="polite">
-            <div style="color:var(--muted)">$ run diagnostic commands to probe live system state...</div>
-          </div>
-          <form id="execForm" class="cmd-form">
-            <span>$</span>
-            <input id="cmdInput" type="text" placeholder="git log -n 3, top, curl -i /health, EXPLAIN..." maxlength="240">
-            <button type="submit" id="execBtn">Run</button>
-          </form>
-          <div class="chips" style="margin:0">
-            <button type="button" class="chip" data-cmd="git log -n 3">git log -n 3</button>
-            <button type="button" class="chip" data-cmd="top -b -n 1">top</button>
-            <button type="button" class="chip" data-cmd="curl -i /health">curl /health</button>
-            <button type="button" class="chip" data-cmd="ps aux">ps aux</button>
+          <div id="shellSection" hidden>
+            <div id="shellOut" class="term-box" aria-live="polite">
+              <div style="color:var(--muted)">$ run diagnostic commands to probe live system state...</div>
+            </div>
+            <form id="execForm" class="cmd-form" style="margin-top:10px">
+              <span>$</span>
+              <input id="cmdInput" type="text" placeholder="git log -n 3, top, curl -i /health, EXPLAIN..." maxlength="240">
+              <button type="submit" id="execBtn">Run</button>
+            </form>
+            <div class="chips" style="margin-top:10px">
+              <button type="button" class="chip" data-cmd="git log -n 3">git log -n 3</button>
+              <button type="button" class="chip" data-cmd="top -b -n 1">top</button>
+              <button type="button" class="chip" data-cmd="curl -i /health">curl /health</button>
+              <button type="button" class="chip" data-cmd="ps aux">ps aux</button>
+            </div>
           </div>
 
           <div id="solvePane">
@@ -265,18 +284,35 @@
       <h2 id="debriefHeading" style="margin:0 0 4px;font-size:1.55rem">Engineering Incident Report</h2>
       <p id="debriefText" style="color:var(--muted);margin:0 0 16px">Compiling Sarvam postmortem...</p>
 
-      <div class="report-metrics">
-        <div class="metric-box"><span>Grade</span><strong id="finalGrade">S</strong></div>
-        <div class="metric-box"><span>Score</span><strong id="finalScore">0</strong></div>
-        <div class="metric-box"><span>Resolution Time</span><strong id="finalTime">00:00</strong></div>
-        <div class="metric-box"><span>Hints / Fails</span><strong id="finalRatio">0 / 0</strong></div>
-      </div>
+      <div class="split-eval">
+        <div id="incidentGradeCard" class="eval-card">
+          <div class="eval-head">
+            <span>1. Incident Response Grade</span>
+            <small>Triage, root cause &amp; mitigation</small>
+          </div>
+          <div class="report-metrics">
+            <div class="metric-box"><span>Incident Grade</span><strong id="finalGrade">S</strong></div>
+            <div class="metric-box"><span>Incident Score</span><strong id="finalScore">0</strong></div>
+            <div class="metric-box"><span>Resolution Time</span><strong id="finalTime">00:00</strong></div>
+            <div class="metric-box"><span>Hints / Fails</span><strong id="finalRatio">0 / 0</strong></div>
+          </div>
+        </div>
 
-      <div id="rubricGrid" class="report-metrics" hidden>
-        <div class="metric-box"><span>Readiness</span><strong id="readinessVerdict">Hire</strong></div>
-        <div class="metric-box"><span>Diagnosis</span><strong id="rubricDiag">4/5</strong></div>
-        <div class="metric-box"><span>Prod Safety</span><strong id="rubricSafe">4/5</strong></div>
-        <div class="metric-box"><span>Communication</span><strong id="rubricComm">4/5</strong></div>
+        <div id="readinessCard" class="eval-card eval-card-interview">
+          <div class="eval-head">
+            <span>2. Interview Readiness</span>
+            <small>Canary rollout, monitoring &amp; rollback defence</small>
+          </div>
+          <div id="readinessEmpty" class="eval-empty">
+            <strong>Not Assessed</strong> — Enable <em>Interview Mode</em> or play the <em>Guided First Incident</em> to evaluate rollout readiness separately.
+          </div>
+          <div id="rubricGrid" class="report-metrics" hidden>
+            <div class="metric-box"><span>Readiness</span><strong id="readinessVerdict">Hire</strong></div>
+            <div class="metric-box"><span>Diagnosis</span><strong id="rubricDiag">4/5</strong></div>
+            <div class="metric-box"><span>Prod Safety</span><strong id="rubricSafe">4/5</strong></div>
+            <div class="metric-box"><span>Communication</span><strong id="rubricComm">4/5</strong></div>
+          </div>
+        </div>
       </div>
 
       <div class="report-grid">
